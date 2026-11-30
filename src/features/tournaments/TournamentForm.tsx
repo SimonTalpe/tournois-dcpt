@@ -305,10 +305,10 @@ export function TournamentForm({ initial, structureLocked = false, submitLabel, 
                   onChange={(value) => set('group_qualifiers', Number(value))}
                 />
               </div>
-              <Notice>
-                Les parties à plusieurs arrivent dans la prochaine mise à jour du site. Tu peux déjà lancer la
-                qualification : la phase finale pourra être générée une fois cette mise à jour en ligne.
-              </Notice>
+              <p className="text-xs text-muted">
+                Une manche jouée jusqu’au bout, compatible avec le compteur. Nombre de qualifiés pas multiple de la taille :
+                le site propose des parties à 3 ou 4 et quelques qualifiés directs pour un tableau le plus complet possible.
+              </p>
             </>
           )}
         </div>

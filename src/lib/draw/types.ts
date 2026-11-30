@@ -4,7 +4,7 @@
  * Les clés (key) sont des identifiants lisibles, uniques dans le tournoi.
  */
 
-export type BracketKind = 'pool' | 'qualification' | 'main' | 'third_place' | 'consolation'
+export type BracketKind = 'pool' | 'qualification' | 'group_stage' | 'main' | 'third_place' | 'consolation'
 export type Slot = 'home' | 'away'
 
 /** Générateur aléatoire : renvoie un nombre dans [0, 1[. Injectable pour les tests. */
@@ -36,8 +36,20 @@ export type PlanMatch = {
 
 export type PlanPool = { label: string; playerIds: string[] }
 
+/** Partie à plusieurs (format à qualification) : joueurs et place au tableau de chaque qualifié. */
+export type PlanGroup = {
+  key: string
+  label: string
+  position: number
+  qualifiers: number
+  playerIds: string[]
+  links: { rank: number; matchKey: string; slot: Slot }[]
+}
+
 export type DrawPlan = {
   pools: PlanPool[]
   rounds: PlanRound[]
   matches: PlanMatch[]
+  /** Parties à plusieurs (phase finale d'un tournoi à qualification). */
+  groups?: PlanGroup[]
 }

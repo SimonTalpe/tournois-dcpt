@@ -159,6 +159,28 @@ export type PoolTiebreak = {
 }
 
 /** Tout ce qu'il faut pour afficher un tournoi. */
+/** Partie à plusieurs (format à qualification, fléchettes) : 3 ou 4 joueurs, classement complet. */
+export type MatchGroup = {
+  id: string
+  tournament_id: string
+  round_id: string
+  label: string
+  position: number
+  qualifiers: number
+  status: 'pending' | 'played'
+  result_by: string | null
+  result_by_admin: boolean
+  result_first_at: string | null
+  result_at: string | null
+  scheduled_at: string | null
+  location_id: string | null
+  schedule_by: string | null
+  /** Joueurs et place à l'arrivée (null tant que la partie n'est pas jouée). */
+  players: { player_id: string; rank: number | null }[]
+  /** Place au tableau de chaque qualifié. */
+  links: { rank: number; next_match_id: string; next_slot: 'home' | 'away' }[]
+}
+
 export type TournamentBundle = {
   tournament: Tournament
   entries: Entry[]
@@ -169,6 +191,8 @@ export type TournamentBundle = {
   /** Scores des sets (mini-pong), par match, dans l'ordre. */
   sets: Map<string, SetScore[]>
   tiebreaks: PoolTiebreak[]
+  /** Parties à plusieurs (format à qualification). */
+  groups?: MatchGroup[]
   locations: Location[]
   /** Noms des auteurs des résultats (non lisibles par les spectateurs). */
   authors: Map<string, string>

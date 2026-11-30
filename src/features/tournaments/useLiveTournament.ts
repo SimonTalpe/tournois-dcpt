@@ -5,7 +5,13 @@ import { supabase } from '../../lib/supabase.ts'
 export type LiveStatus = 'connecting' | 'live' | 'offline'
 
 /** Ce que la page sait du tournoi affiché, pour reconnaître les événements qui le concernent. */
-export type LiveContext = { tournamentId: string; poolIds: ReadonlySet<string>; roundIds: ReadonlySet<string> }
+export type LiveContext = {
+  tournamentId: string
+  poolIds: ReadonlySet<string>
+  roundIds: ReadonlySet<string>
+  /** Parties à plusieurs du tournoi (format à qualification). */
+  groupIds?: ReadonlySet<string>
+}
 
 type Change = { table: string; eventType: 'INSERT' | 'UPDATE' | 'DELETE'; new: Record<string, unknown>; old: Record<string, unknown> }
 
@@ -23,6 +29,9 @@ export function concernsTournament(change: Change, context: LiveContext): boolea
       return change.eventType === 'DELETE' || context.poolIds.has(String(row.pool_id))
     case 'tournament_rounds':
       return change.eventType === 'DELETE' ? context.roundIds.has(String(row.id)) : row.tournament_id === context.tournamentId
+    case 'match_group_players':
+      return change.eventType === 'DELETE' || Boolean(context.groupIds?.has(String(row.group_id)))
+    case 'match_groups':
     case 'matches':
     case 'tournament_entries':
       return change.eventType === 'DELETE' || row.tournament_id === context.tournamentId
@@ -75,6 +84,8 @@ export function useLiveTournament(context: LiveContext | null, onChange: () => v
       .on('postgres_changes', filtered('tournament_entries', 'tournament_id'), handle('tournament_entries'))
       .on('postgres_changes', filtered('tournament_rounds', 'tournament_id'), handle('tournament_rounds'))
       .on('postgres_changes', filtered('matches', 'tournament_id'), handle('matches'))
+      .on('postgres_changes', filtered('match_groups', 'tournament_id'), handle('match_groups'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_group_players' }, handle('match_group_players'))
       // Pas de colonne tournoi dans les départages ; suppressions jamais filtrables.
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pool_tiebreaks' }, handle('pool_tiebreaks'))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'tournament_rounds' }, handle('tournament_rounds'))

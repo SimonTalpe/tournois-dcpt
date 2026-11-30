@@ -162,7 +162,7 @@ export function playerHistory(data: PlayerHistoryData): TournamentHistory[] {
   const playerId = data.player.id
   const rounds = new Map(data.rounds.map((r) => [r.id, r]))
   const pools = new Map(data.pools.map((p) => [p.id, p]))
-  const order = { pool: 0, qualification: 1, main: 2, third_place: 3, consolation: 4 } as const
+  const order = { pool: 0, qualification: 1, group_stage: 2, main: 3, third_place: 4, consolation: 5 } as const
   return [...data.tournaments]
     .sort((a, b) => (b.launched_at ?? b.created_at).localeCompare(a.launched_at ?? a.created_at))
     .map((tournament) => {

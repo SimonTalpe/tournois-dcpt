@@ -36,6 +36,13 @@ export type MatchContext =
       /** Ordre de jeu (tiré au sort). */
       players: ContextPlayer[]
     })
+  | (ContextBase & {
+      /** Partie à plusieurs d'un tournoi à qualification (jouée jusqu'au bout). */
+      kind: 'group'
+      groupId: string
+      /** Ordre de jeu (tiré au sort). */
+      players: ContextPlayer[]
+    })
 
 /** Joueurs d'une manche dans l'ordre de jeu : en match, le joueur qui commence alterne. */
 export function legConfig(context: MatchContext, legIndex: number): GameConfig {
@@ -50,7 +57,7 @@ export function legConfig(context: MatchContext, legIndex: number): GameConfig {
 
 /** Nouvelle partie de tournoi (départage : ordre de jeu tiré au sort). */
 export function createContextGame(context: MatchContext, random: () => number = Math.random): SavedGame {
-  const ctx: MatchContext = context.kind === 'tiebreak' ? { ...context, players: shuffled(context.players, random) } : context
+  const ctx: MatchContext = context.kind !== 'match' ? { ...context, players: shuffled(context.players, random) } : context
   const config = legConfig(ctx, 0)
   return {
     version: 1,
@@ -104,7 +111,7 @@ export function matchProgress(game: SavedGame): MatchProgress {
     if (w) legsWon.set(w, (legsWon.get(w) ?? 0) + 1)
   }
   const currentOver = replay(game.config, game.events).phase === 'over'
-  if (!context || context.kind === 'tiebreak') {
+  if (!context || context.kind !== 'match') {
     return { legsWon, winner: currentOver ? legWinner(currentLeg(game)) : null, status: currentOver ? 'match_over' : 'playing' }
   }
   const winner = [...legsWon].find(([, n]) => n >= context.legsToWin)?.[0] ?? null

@@ -23,7 +23,10 @@ function roundLabel(bundle: TournamentBundle, match: Match, numbers: Map<string,
 }
 
 export type MyMatch = {
-  match: Match
+  /** Match, ou partie à plusieurs (format à qualification). */
+  match: Pick<Match, 'id' | 'scheduled_at' | 'position'>
+  /** Lien vers la fiche (match ou partie). */
+  link: string
   tournament: Tournament
   roundLabel: string
   /** Nom de l'adversaire, ou attente (« Vainqueur M3 »). */
@@ -44,7 +47,7 @@ export function myUpcomingMatches(bundles: readonly TournamentBundle[], profileI
     const me = myPlayerId(bundle, profileId)
     if (!me) continue
     const numbers = numberMatches(bundle.rounds, bundle.matches)
-    const sources = slotSources(bundle.matches)
+    const sources = slotSources(bundle.matches, bundle.groups)
     const locations = new Map(bundle.locations.map((l) => [l.id, l.name]))
     for (const match of bundle.matches) {
       if (match.status !== 'pending') continue
@@ -54,6 +57,7 @@ export function myUpcomingMatches(bundles: readonly TournamentBundle[], profileI
       const otherId = side === 'home' ? match.away_player_id : match.home_player_id
       result.push({
         match,
+        link: `/tournois/${bundle.tournament.id}?match=${match.id}`,
         tournament: bundle.tournament,
         roundLabel: roundLabel(bundle, match, numbers),
         opponent: otherId
@@ -61,6 +65,22 @@ export function myUpcomingMatches(bundles: readonly TournamentBundle[], profileI
           : placeholderLabel(sources.get(`${match.id}:${otherSide}`), numbers),
         opponentKnown: Boolean(otherId),
         locationName: match.location_id ? (locations.get(match.location_id) ?? null) : null,
+      })
+    }
+    // Parties à plusieurs à jouer.
+    for (const group of bundle.groups ?? []) {
+      if (group.status !== 'pending' || !group.players.some((p) => p.player_id === me)) continue
+      const others = group.players
+        .filter((p) => p.player_id !== me)
+        .map((p) => bundle.players.get(p.player_id)?.full_name ?? 'Joueur inconnu')
+      result.push({
+        match: { id: group.id, scheduled_at: group.scheduled_at, position: group.position },
+        link: `/tournois/${bundle.tournament.id}?onglet=parties&partie=${group.id}`,
+        tournament: bundle.tournament,
+        roundLabel: `Partie ${group.label}`,
+        opponent: others.join(' et '),
+        opponentKnown: true,
+        locationName: group.location_id ? (locations.get(group.location_id) ?? null) : null,
       })
     }
   }
@@ -153,7 +173,7 @@ export function daySchedule(
   for (const bundle of bundles) {
     const me = myPlayerId(bundle, profileId)
     const numbers = numberMatches(bundle.rounds, bundle.matches)
-    const sources = slotSources(bundle.matches)
+    const sources = slotSources(bundle.matches, bundle.groups)
     const locations = new Map(bundle.locations.map((l) => [l.id, l.name]))
     const name = (match: Match, side: 'home' | 'away') => {
       const id = side === 'home' ? match.home_player_id : match.away_player_id

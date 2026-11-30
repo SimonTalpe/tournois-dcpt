@@ -57,6 +57,8 @@ const MESSAGES_BY_DB_ERROR: Record<string, string> = {
   NOT_A_BYE: 'Ce match n’est pas une exemption de qualification.',
   BYE_SWAP_NOT_ALLOWED:
     'Exemption impossible à donner à ce joueur : il doit avoir le même bilan, un match du même round pas encore joué, et l’exempté actuel ne doit pas avoir joué depuis.',
+  INVALID_RANKING: 'Classement incomplet : chaque joueur de la partie doit avoir une place différente.',
+  GROUP_ALREADY_PLAYED: 'Le classement de cette partie a déjà été enregistré (sur un autre appareil ?).',
   QUALIFICATION_LOOP: 'Erreur inattendue dans la création des matchs de qualification. Préviens l’administrateur.',
   FINAL_PHASE_EXISTS:
     'La phase finale est générée : les résultats de poule et de qualification sont figés. Annule la phase finale (Gestion) pour les modifier.',

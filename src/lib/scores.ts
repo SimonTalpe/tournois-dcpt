@@ -145,3 +145,31 @@ export function tiebreakRights(
   if (now > deadline) return { canEdit: false, reason: 'Délai de correction (5 minutes) dépassé : contacte l’admin.' }
   return { canEdit: true, deadline }
 }
+
+/**
+ * Droits sur le classement d'une partie à plusieurs (format à qualification) : joueurs de la partie
+ * (comptes actifs) et admin ; correction 5 minutes par l'auteur, admin ensuite (comme un match).
+ */
+export function groupRights(
+  groupPlayerIds: readonly string[],
+  existing: { resultBy: string | null; resultByAdmin: boolean; resultFirstAt: string } | null,
+  viewer: { isAdmin: boolean; isActivePlayer: boolean; profileId: string | null; playerId: string | null },
+  tournamentStatus: 'draft' | 'in_progress' | 'finished' | 'archived',
+  now: Date = new Date(),
+): ResultRights {
+  if (viewer.isAdmin) {
+    return tournamentStatus === 'in_progress' || tournamentStatus === 'finished'
+      ? { canEdit: true, deadline: null }
+      : { canEdit: false, reason: null }
+  }
+  const concerned = Boolean(viewer.playerId && groupPlayerIds.includes(viewer.playerId))
+  if (!viewer.isActivePlayer || !concerned || tournamentStatus !== 'in_progress') return { canEdit: false, reason: null }
+  if (!existing) return { canEdit: true, deadline: null }
+  if (existing.resultByAdmin) return { canEdit: false, reason: 'Classement saisi par l’admin : seul l’admin peut le modifier.' }
+  if (existing.resultBy !== viewer.profileId) {
+    return { canEdit: false, reason: 'Classement saisi par un autre joueur : contacte l’admin en cas d’erreur.' }
+  }
+  const deadline = new Date(new Date(existing.resultFirstAt).getTime() + CORRECTION_WINDOW_MS)
+  if (now > deadline) return { canEdit: false, reason: 'Délai de correction (5 minutes) dépassé : contacte l’admin.' }
+  return { canEdit: true, deadline }
+}

@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { buildLaunchDraw, type DrawConfig } from '../src/lib/draw/plan.ts'
 import { poolStandings, computeFinalPhase } from '../src/features/tournaments/standings.ts'
-import { computeQualificationFinal, qualificationStandings } from '../src/features/tournaments/qualification.ts'
+import { computeQualificationFinal, groupStageLayouts, qualificationStandings } from '../src/features/tournaments/qualification.ts'
 import { expectedQualifierCount } from '../src/lib/qualification.ts'
 import { timeSlots } from '../src/lib/schedule.ts'
 import type { Match, TournamentBundle, Tournament } from '../src/features/tournaments/types.ts'
@@ -55,6 +55,10 @@ const stats = {
   qualificationByes: 0,
   qualificationRoundsByAdmin: 0,
   qualificationByeSwaps: 0,
+  groupStages: 0,
+  groupsPlayed: 0,
+  groupsByCounter: 0,
+  groupCorrections: 0,
   refusals: 0,
   replacements: 0,
   walkovers: 0,
@@ -159,7 +163,18 @@ async function loadBundle(tournamentId: string): Promise<TournamentBundle> {
     [tournamentId],
   )
   const players = await su<{ id: string; profile_id: string | null; full_name: string }>(`select * from public.players`)
+  const groups = await su<NonNullable<TournamentBundle['groups']>[number]>(
+    `select g.id, g.tournament_id, g.round_id, g.label, g.position, g.qualifiers, g.status, g.result_by, g.result_by_admin,
+            g.result_first_at::text, g.result_at::text, g.scheduled_at::text, g.location_id, g.schedule_by,
+            (select coalesce(json_agg(json_build_object('player_id', gp.player_id, 'rank', gp.rank)), '[]')
+             from public.match_group_players gp where gp.group_id = g.id) as players,
+            (select coalesce(json_agg(json_build_object('rank', l.rank, 'next_match_id', l.next_match_id, 'next_slot', l.next_slot)), '[]')
+             from public.match_group_links l where l.group_id = g.id) as links
+     from public.match_groups g where g.tournament_id = $1 order by g.position`,
+    [tournamentId],
+  )
   return {
+    groups,
     tournament,
     entries,
     players: new Map(players.map((p) => [p.id, p])),
@@ -366,7 +381,10 @@ async function playTournament(index: number) {
   const qWins = 1 + Math.floor(rng() * 2)
   const qLosses = 1 + Math.floor(rng() * 3)
   const qPairing = pick(['continuous', 'end_of_round', 'manual'] as const)
-  const qStage = pick(['preliminary', 'none'] as const)
+  const qStage = pick(['preliminary', 'none', 'groups'] as const)
+  const qGroupSize = pick([3, 4])
+  const qGroupQualifiers = 1 + Math.floor(rng() * (qGroupSize - 1))
+  let expectedInBracket: number | null = null
   let poolCount: number | null = null
   let qualifiers: number | null = null
   if (format === 'pools_knockout') {
@@ -404,8 +422,8 @@ async function playTournament(index: number) {
     ADMIN,
     `insert into public.tournaments (name, discipline, format, pool_count, qualifiers_per_pool, qualifier_placement,
        third_place, consolation, default_sets_to_win, default_dart_start, default_dart_double_out,
-       qualification_wins, qualification_losses, qualification_pairing, qualification_next_stage)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning id`,
+       qualification_wins, qualification_losses, qualification_pairing, qualification_next_stage, group_size, group_qualifiers)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning id`,
     [
       `Simulation ${index}`,
       discipline,
@@ -422,6 +440,8 @@ async function playTournament(index: number) {
       withQualification ? qLosses : null,
       withQualification ? qPairing : null,
       withQualification ? qStage : null,
+      withQualification && qStage === 'groups' ? qGroupSize : null,
+      withQualification && qStage === 'groups' ? qGroupQualifiers : null,
     ],
   )
   if (withQualification) count('qualificationTournaments')
@@ -430,7 +450,7 @@ async function playTournament(index: number) {
   }
   const draw = buildLaunchDraw(players, config, rng)
   await as(ADMIN, `select public.admin_launch_tournament($1, $2::jsonb)`, [tournamentId, JSON.stringify(draw.plan)])
-  const label = `tournoi ${index} (${discipline}, ${playerCount} joueurs, ${format}${poolCount ? ` ${poolCount}×${qualifiers}` : ''}${withQualification ? ` ${qWins}V/${qLosses}D ${qPairing} ${qStage}` : ''}${config.thirdPlace ? ', 3e place' : ''}${config.consolation ? ', consolante' : ''})`
+  const label = `tournoi ${index} (${discipline}, ${playerCount} joueurs, ${format}${poolCount ? ` ${poolCount}×${qualifiers}` : ''}${withQualification ? ` ${qWins}V/${qLosses}D ${qPairing} ${qStage}${qStage === 'groups' ? ` ${qGroupSize}/${qGroupQualifiers}` : ''}` : ''}${config.thirdPlace ? ', 3e place' : ''}${config.consolation ? ', consolante' : ''})`
 
   let finalPhaseDone = format === 'knockout'
   let finalResetDone = false
@@ -475,8 +495,17 @@ async function playTournament(index: number) {
         count('tournaments')
         return label
       }
-      const final = computeQualificationFinal(bundle)
+      const layouts = qStage === 'groups' ? groupStageLayouts(bundle) : []
+      if (qStage === 'groups' && layouts.length === 0) {
+        // Trop peu de qualifiés pour des parties à plusieurs : rien de plus à jouer.
+        count('tournaments')
+        return label
+      }
+      const layoutIndex = layouts.length ? Math.floor(rng() * Math.min(3, layouts.length)) : 0
+      const final = computeQualificationFinal(bundle, layoutIndex)
       assert(final.ok, `${label} : phase finale impossible (${final.ok ? '' : final.problems.join(' ; ')})`)
+      expectedInBracket = layouts.length ? layouts[layoutIndex].toBracket : standings.qualified.length
+      if (layouts.length) count('groupStages')
       await as(ADMIN, `select public.admin_generate_qualification_final($1, $2::jsonb)`, [tournamentId, JSON.stringify(final.draw.plan)])
       count('finalPhases')
       if (!finalResetDone && chance(0.33)) {
@@ -516,6 +545,46 @@ async function playTournament(index: number) {
         count('qualificationByeSwaps')
         continue
       }
+    }
+
+    // Parties à plusieurs : saisie du classement (joueur de la partie ou admin), parfois corrigée ou au compteur.
+    const pendingGroups = (bundle.groups ?? []).filter((g) => g.status === 'pending')
+    if (finalPhaseDone && pendingGroups.length && (playable.length === 0 || chance(0.4))) {
+      const group = pick(pendingGroups)
+      const members = group.players.map((p) => p.player_id)
+      const concerned = members.map((id) => profileOfPlayer.get(id)).filter((id): id is string => Boolean(id))
+      const actor = concerned.length && chance(0.6) ? pick(concerned) : ADMIN
+      const ranking = [...members].sort(() => rng() - 0.5)
+      if (discipline === 'darts' && chance(0.3)) {
+        // Partie jouée jusqu'au bout : tous finissent sauf le dernier.
+        await as(actor, `select public.record_dart_group($1, $2, now(), $3::jsonb)`, [
+          group.id,
+          randomUUID(),
+          JSON.stringify(
+            ranking.map((id, i) => {
+              const remaining = i === ranking.length - 1 ? 40 : 0
+              return { player_id: id, rank: i + 1, remaining, darts: 30 + i * 3, points: 301 - remaining }
+            }),
+          ),
+        ])
+        count('groupsByCounter')
+      } else {
+        await as(actor, `select public.submit_group_result($1, $2::uuid[])`, [group.id, ranking])
+        count('groupsPlayed')
+        if (chance(0.15)) {
+          const corrected = [...members].sort(() => rng() - 0.5)
+          await as(actor, `select public.submit_group_result($1, $2::uuid[])`, [group.id, corrected])
+          ranking.splice(0, ranking.length, ...corrected)
+          count('groupCorrections')
+        }
+      }
+      // Qualifiés placés à leur place du tableau.
+      for (const link of group.links) {
+        const [next] = await su<Match>(`select * from public.matches where id = $1`, [link.next_match_id])
+        const placed = link.next_slot === 'home' ? next.home_player_id : next.away_player_id
+        assert(placed === ranking[link.rank - 1], `${label} : qualifié de la partie ${group.label} mal placé`)
+      }
+      continue
     }
 
     if (playable.length === 0) {
@@ -776,7 +845,7 @@ async function playTournament(index: number) {
     format === 'knockout'
       ? playerCount
       : withQualification
-        ? expectedQualifierCount(playerCount, qWins, qLosses)
+        ? (expectedInBracket ?? expectedQualifierCount(playerCount, qWins, qLosses))
         : (poolCount as number) * (qualifiers as number)
   assert(mainPlayers.size === expected, `${label} : ${mainPlayers.size} joueurs au 1er tour du tableau principal (attendu ${expected})`)
   // Classements de poule : chaque match de poule joué compte pour au moins un joueur classé ;

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { deName } from '../../lib/french.ts'
 import { Notice, PrimaryButton } from '../../components/ui.tsx'
-import { recordDartMatch, recordDartTiebreak } from './api.ts'
+import { recordDartGroup, recordDartMatch, recordDartTiebreak } from './api.ts'
 import { medal, type Dart } from './darts.ts'
 import { replay } from './engine.ts'
 import { GameScreen } from './GameScreen.tsx'
@@ -30,7 +30,9 @@ export function TournamentGame({ game, onChange, onLeave }: Props) {
   const backPath =
     context.kind === 'match'
       ? `/tournois/${context.tournamentId}?match=${context.matchId}`
-      : `/tournois/${context.tournamentId}?onglet=poules`
+      : context.kind === 'group'
+        ? `/tournois/${context.tournamentId}?onglet=parties`
+        : `/tournois/${context.tournamentId}?onglet=poules`
   const legNumber = (game.previousLegs?.length ?? 0) + 1
   const format = `${context.start}${context.doubleOut ? ' · sortie double' : ''}`
 
@@ -56,6 +58,7 @@ export function TournamentGame({ game, onChange, onLeave }: Props) {
     try {
       const legs = recordedLegs(game)
       if (context.kind === 'match') await recordDartMatch(context.matchId, legs)
+      else if (context.kind === 'group') await recordDartGroup(context.groupId, legs[0])
       else await recordDartTiebreak(context.poolId, legs[0])
       setSave({ kind: 'idle' })
       onChange({ ...game, recorded: true })
@@ -86,7 +89,9 @@ export function TournamentGame({ game, onChange, onLeave }: Props) {
           <span className="min-w-0 truncate text-right">{context.players[1].name}</span>
         </p>
       ) : (
-        <p className="font-semibold">Départage : partie jouée jusqu'au bout</p>
+        <p className="font-semibold">
+          {context.kind === 'group' ? 'Partie à plusieurs' : 'Départage'} : partie jouée jusqu'au bout
+        </p>
       )}
     </div>
   )
@@ -143,7 +148,11 @@ export function TournamentGame({ game, onChange, onLeave }: Props) {
       {banner}
       <div>
         <h1 className="font-display text-[56px] leading-[0.9] font-black sm:text-[72px]">
-          {context.kind === 'match' ? `Victoire ${deName(name(progress.winner))}` : 'Départage terminé'}
+          {context.kind === 'match'
+            ? `Victoire ${deName(name(progress.winner))}`
+            : context.kind === 'group'
+              ? 'Partie terminée'
+              : 'Départage terminé'}
         </h1>
         <p className="text-sm text-muted">Vérifie le résultat avant de le valider : il sera reporté dans le tournoi.</p>
       </div>
