@@ -63,3 +63,16 @@ export function dartLegsScore(match: Pick<Match, 'status' | 'home_legs' | 'away_
   if (match.status !== 'played' || match.home_legs === null || match.away_legs === null) return null
   return match.home_legs + match.away_legs > 1 ? { home: match.home_legs, away: match.away_legs } : null
 }
+
+/**
+ * Ordre des deux joueurs sur une ligne « A bat B » (liste des matchs de la qualification) :
+ * le vainqueur d'abord, sinon l'ordre domicile / extérieur.
+ */
+export function winnerFirst(
+  match: Pick<Match, 'status' | 'home_player_id' | 'away_player_id' | 'winner_player_id'>,
+): [string | null, string | null] {
+  if (match.status === 'played' && match.winner_player_id && match.winner_player_id === match.away_player_id) {
+    return [match.away_player_id, match.home_player_id]
+  }
+  return [match.home_player_id, match.away_player_id]
+}

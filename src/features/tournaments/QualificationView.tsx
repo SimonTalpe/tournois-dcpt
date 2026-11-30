@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { formatSchedule } from '../../lib/schedule.ts'
 import { setsWon } from '../../lib/scores.ts'
 import type { QualificationRow } from '../../lib/qualification.ts'
-import { dartLegsScore } from './display.ts'
+import { dartLegsScore, winnerFirst } from './display.ts'
 import { qualificationMatches, qualificationOutlook, qualificationRounds, qualificationStandings } from './qualification.ts'
 import { gameFormatLabel, type Match, type TournamentBundle } from './types.ts'
 
@@ -220,6 +220,8 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
             }
             const homeWon = m.winner_player_id === m.home_player_id && m.status !== 'pending'
             const awayWon = m.winner_player_id === m.away_player_id && m.status !== 'pending'
+            const label = score(m)
+            const [first, second] = winnerFirst(m)
             return (
               <li key={m.id} className="border-b border-black">
                 <button
@@ -230,10 +232,17 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
                     mine && m.status === 'pending' ? 'bg-ochre text-white enabled:hover:bg-ochre' : ''
                   }`}
                 >
-                  <span className="truncate">
-                    <span className={homeWon ? 'font-bold' : ''}>{name(m.home_player_id)}</span> {score(m)}{' '}
-                    <span className={awayWon ? 'font-bold' : ''}>{name(m.away_player_id)}</span>
-                  </span>
+                  {label === 'bat' ? (
+                    // Partie unique : « vainqueur bat perdant » (le domicile n'est pas forcément le vainqueur).
+                    <span className="truncate">
+                      <span className="font-bold">{name(first)}</span> bat {name(second)}
+                    </span>
+                  ) : (
+                    <span className="truncate">
+                      <span className={homeWon ? 'font-bold' : ''}>{name(m.home_player_id)}</span> {label}{' '}
+                      <span className={awayWon ? 'font-bold' : ''}>{name(m.away_player_id)}</span>
+                    </span>
+                  )}
                   <span className="text-[13px]">{roundName(m)}</span>
                   {m.status === 'pending' && (
                     <span className={`text-[13px] ${mine ? '' : 'text-muted'}`}>{where(m) || 'Horaire à proposer'}</span>
