@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dartLegsScore, numberMatches, placeholderLabel, slotSources, sortRounds } from './display.ts'
+import { dartLegsScore, numberMatches, winnerFirst, placeholderLabel, slotSources, sortRounds } from './display.ts'
 import { gameFormatLabel, type Match, type Round } from './types.ts'
 
 const round = (id: string, bracket: Round['bracket'], round_number: number): Round => ({
@@ -87,5 +87,18 @@ describe('fléchettes : score en manches et format', () => {
       '501 · sortie double · 2 manches gagnantes',
     )
     expect(gameFormatLabel('mini_pong', { sets_to_win: 1, dart_start: 301 })).toBe('1 set gagnant')
+  })
+})
+
+describe('winnerFirst', () => {
+  it('met le vainqueur en premier, même quand il joue à l’extérieur', () => {
+    const away = match('m1', 'r1', 1, { status: 'played', home_player_id: 'a', away_player_id: 'b', winner_player_id: 'b' })
+    expect(winnerFirst(away)).toEqual(['b', 'a'])
+    const home = match('m2', 'r1', 1, { status: 'played', home_player_id: 'a', away_player_id: 'b', winner_player_id: 'a' })
+    expect(winnerFirst(home)).toEqual(['a', 'b'])
+  })
+  it('garde domicile / extérieur pour un match pas encore joué', () => {
+    const pending = match('m3', 'r1', 1, { status: 'pending', home_player_id: 'a', away_player_id: 'b', winner_player_id: null })
+    expect(winnerFirst(pending)).toEqual(['a', 'b'])
   })
 })
