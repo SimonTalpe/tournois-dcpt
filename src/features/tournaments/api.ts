@@ -65,7 +65,7 @@ export async function loadTournament(id: string): Promise<TournamentBundle | nul
     client
       .from('match_groups')
       .select(
-        'id, tournament_id, round_id, label, position, qualifiers, status, result_by, result_by_admin, result_first_at, result_at, scheduled_at, location_id, schedule_by, players:match_group_players(player_id, rank), links:match_group_links(rank, next_match_id, next_slot)',
+        'id, tournament_id, round_id, label, position, qualifiers, status, result_by, result_by_admin, result_first_at, result_at, scheduled_at, location_id, schedule_by, players:match_group_players(player_id, rank, forfeit), links:match_group_links(rank, next_match_id, next_slot)',
       )
       .eq('tournament_id', id)
       .order('position'),

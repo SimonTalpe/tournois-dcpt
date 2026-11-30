@@ -194,6 +194,63 @@ function permutations<T>(items: readonly T[]): T[][] {
 }
 
 /**
+ * Ordre des 2es (3es…) de poule ou de partie, à la suite des têtes de série déjà placées : deux joueurs
+ * d'une même poule doivent se rencontrer le plus tard possible, puis croisement des poules partenaires.
+ * Jusqu'à 7 poules, tous les ordres sont essayés ; au-delà, amélioration par échanges successifs à
+ * partir de plusieurs ordres de départ (rotations, inversions), déterministe.
+ */
+function bestSeedOrder(seedPools: readonly string[], labels: readonly string[], size: number): string[] {
+  const cost = (candidate: readonly string[]) => {
+    const pools = [...seedPools, ...candidate]
+    return samePoolCost(pools, size) * 1000 + partnerMismatches(pools, size)
+  }
+  if (labels.length <= 7) {
+    let best = [...labels]
+    let bestCost = Number.POSITIVE_INFINITY
+    for (const candidate of permutations(labels)) {
+      const c = cost(candidate)
+      if (c < bestCost) {
+        best = candidate
+        bestCost = c
+      }
+    }
+    return best
+  }
+  const starts: string[][] = []
+  for (let shift = 0; shift < labels.length; shift++) {
+    const rotated = [...labels.slice(shift), ...labels.slice(0, shift)]
+    starts.push(rotated, [...rotated].reverse())
+  }
+  let best = [...labels]
+  let bestCost = Number.POSITIVE_INFINITY
+  for (const start of starts) {
+    const current = [...start]
+    let currentCost = cost(current)
+    for (let improved = true; improved; ) {
+      improved = false
+      for (let i = 0; i < current.length; i++) {
+        for (let j = i + 1; j < current.length; j++) {
+          ;[current[i], current[j]] = [current[j], current[i]]
+          const c = cost(current)
+          if (c < currentCost) {
+            currentCost = c
+            improved = true
+          } else {
+            ;[current[i], current[j]] = [current[j], current[i]]
+          }
+        }
+      }
+    }
+    if (currentCost < bestCost) {
+      best = [...current]
+      bestCost = currentCost
+    }
+    if (bestCost === 0) break
+  }
+  return best
+}
+
+/**
  * Croisement classique : 1ers de poule en têtes de série (A, B, C…), puis les 2es, 3es…
  * placés pour que deux joueurs d'une même poule se rencontrent le plus tard possible
  * (ex. 2 poules : 1A–2B et 1B–2A, 1A et 2A ne peuvent se retrouver qu'en finale).
@@ -204,18 +261,7 @@ export function classicSeeding(standings: readonly PoolStanding[], qualifiersPer
   const seedPools: string[] = standings.map((s) => s.label)
   const seeds: string[] = standings.map((s) => s.rankedPlayerIds[0])
   for (let rank = 1; rank < qualifiersPerPool; rank++) {
-    const labels = standings.map((s) => s.label)
-    const candidates = labels.length <= 7 ? permutations(labels) : [labels, [...labels].reverse()]
-    let best = candidates[0]
-    let bestCost = Number.POSITIVE_INFINITY
-    for (const candidate of candidates) {
-      const pools = [...seedPools, ...candidate]
-      const cost = samePoolCost(pools, size) * 1000 + partnerMismatches(pools, size)
-      if (cost < bestCost) {
-        best = candidate
-        bestCost = cost
-      }
-    }
+    const best = bestSeedOrder(seedPools, standings.map((s) => s.label), size)
     for (const label of best) {
       seedPools.push(label)
       seeds.push((standings.find((s) => s.label === label) as PoolStanding).rankedPlayerIds[rank])
@@ -492,18 +538,7 @@ export function buildGroupStage(
     seeds.push({ kind: 'player', playerId })
   })
   for (let rank = 2; rank <= perGroup; rank++) {
-    const labels = planGroups.map((group) => group.label)
-    const candidates = labels.length <= 7 ? permutations(labels) : [labels, [...labels].reverse(), shuffle(labels, rng)]
-    let order = candidates[0]
-    let orderCost = Number.POSITIVE_INFINITY
-    for (const candidate of candidates) {
-      const pools = [...seedPools, ...candidate]
-      const cost = samePoolCost(pools, size) * 1000 + partnerMismatches(pools, size)
-      if (cost < orderCost) {
-        order = candidate
-        orderCost = cost
-      }
-    }
+    const order = bestSeedOrder(seedPools, planGroups.map((group) => group.label), size)
     for (const label of order) {
       const group = planGroups.find((pg) => pg.label === label) as PlanGroup
       seedPools.push(label)

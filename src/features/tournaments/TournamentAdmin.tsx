@@ -502,7 +502,7 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
                     onClick={() => {
                       if (
                         window.confirm(
-                          `Déclarer ${d.full_name} forfait sur tous ses matchs non joués ? Ses adversaires seront qualifiés.`,
+                          `Déclarer ${d.full_name} forfait sur tous ses matchs non joués ? Ses adversaires seront qualifiés ; dans une partie à plusieurs, il sera classé dernier.`,
                         )
                       )
                         void run(async () => {

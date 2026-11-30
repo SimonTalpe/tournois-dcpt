@@ -59,6 +59,11 @@ const stats = {
   groupsPlayed: 0,
   groupsByCounter: 0,
   groupCorrections: 0,
+  groupClears: 0,
+  groupReplacements: 0,
+  groupRefusals: 0,
+  groupForfeits: 0,
+  bigTournaments: 0,
   refusals: 0,
   replacements: 0,
   walkovers: 0,
@@ -166,7 +171,7 @@ async function loadBundle(tournamentId: string): Promise<TournamentBundle> {
   const groups = await su<NonNullable<TournamentBundle['groups']>[number]>(
     `select g.id, g.tournament_id, g.round_id, g.label, g.position, g.qualifiers, g.status, g.result_by, g.result_by_admin,
             g.result_first_at::text, g.result_at::text, g.scheduled_at::text, g.location_id, g.schedule_by,
-            (select coalesce(json_agg(json_build_object('player_id', gp.player_id, 'rank', gp.rank)), '[]')
+            (select coalesce(json_agg(json_build_object('player_id', gp.player_id, 'rank', gp.rank, 'forfeit', gp.forfeit)), '[]')
              from public.match_group_players gp where gp.group_id = g.id) as players,
             (select coalesce(json_agg(json_build_object('rank', l.rank, 'next_match_id', l.next_match_id, 'next_slot', l.next_slot)), '[]')
              from public.match_group_links l where l.group_id = g.id) as links
@@ -374,14 +379,21 @@ async function playTournament(index: number) {
     debugLog.push(key)
   }
   const discipline = pick(['mini_pong', 'darts'] as const)
-  const playerCount = 2 + Math.floor(rng() * 15) // 2 à 16
-  let format: DrawConfig['format'] =
-    playerCount >= 6 && chance(0.35) ? 'qualification_knockout' : chance(0.5) && playerCount >= 4 ? 'pools_knockout' : 'knockout'
+  // Une fois sur quatre : grand tournoi à qualification, aux tailles réelles (33 mini-pong, 36 fléchettes…).
+  const big = chance(Number(process.env.SIMULATION_BIG ?? 0.25))
+  const playerCount = big ? pick([17, 20, 24, 27, 30, 32, 33, 36, 40]) : 2 + Math.floor(rng() * 15) // 2 à 16
+  let format: DrawConfig['format'] = big
+    ? 'qualification_knockout'
+    : playerCount >= 6 && chance(0.35)
+      ? 'qualification_knockout'
+      : chance(0.5) && playerCount >= 4
+        ? 'pools_knockout'
+        : 'knockout'
   const withQualification = format === 'qualification_knockout'
   const qWins = 1 + Math.floor(rng() * 2)
   const qLosses = 1 + Math.floor(rng() * 3)
   const qPairing = pick(['continuous', 'end_of_round', 'manual'] as const)
-  const qStage = pick(['preliminary', 'none', 'groups'] as const)
+  const qStage = big && discipline === 'darts' && chance(0.6) ? 'groups' : pick(['preliminary', 'none', 'groups'] as const)
   const qGroupSize = pick([3, 4])
   const qGroupQualifiers = 1 + Math.floor(rng() * (qGroupSize - 1))
   let expectedInBracket: number | null = null
@@ -445,6 +457,7 @@ async function playTournament(index: number) {
     ],
   )
   if (withQualification) count('qualificationTournaments')
+  if (big) count('bigTournaments')
   for (const p of players) {
     await as(ADMIN, `insert into public.tournament_entries (tournament_id, player_id) values ($1, $2)`, [tournamentId, p])
   }
@@ -552,17 +565,65 @@ async function playTournament(index: number) {
     if (finalPhaseDone && pendingGroups.length && (playable.length === 0 || chance(0.4))) {
       const group = pick(pendingGroups)
       const members = group.players.map((p) => p.player_id)
-      const concerned = members.map((id) => profileOfPlayer.get(id)).filter((id): id is string => Boolean(id))
+      // Remplacement d'un joueur d'une partie pas encore jouée.
+      if (chance(0.04)) {
+        const replaced = pick(members)
+        const [fresh] = await as<{ id: string }>(ADMIN, `insert into public.players (full_name) values ($1) returning id`, [
+          `Remplaçant partie ${index}-${guard}`,
+        ])
+        await as(ADMIN, `select public.admin_replace_player($1, $2, $3)`, [tournamentId, replaced, fresh.id])
+        const inGroup = await su(`select 1 from public.match_group_players where group_id = $1 and player_id = $2`, [group.id, fresh.id])
+        const stillIn = await su(`select 1 from public.match_group_players where group_id = $1 and player_id = $2`, [group.id, replaced])
+        assert(inGroup.length === 1 && stillIn.length === 0, `${label} : remplacement absent de la partie ${group.label}`)
+        count('groupReplacements')
+        continue
+      }
+      // Forfait global d'un joueur de la partie : classé d'office derrière les autres.
+      if (chance(0.03)) {
+        const forfeiter = pick(members)
+        await as(ADMIN, `select public.admin_forfeit_player($1, $2)`, [tournamentId, forfeiter])
+        const [flag] = await su<{ forfeit: boolean }>(
+          `select forfeit from public.match_group_players where group_id = $1 and player_id = $2`,
+          [group.id, forfeiter],
+        )
+        assert(flag?.forfeit, `${label} : forfait absent de la partie ${group.label}`)
+        count('groupForfeits')
+        continue
+      }
+      const forfeits = group.players.filter((p) => p.forfeit).map((p) => p.player_id)
+      const active = members.filter((id) => !forfeits.includes(id))
+      const shuffledRanking = () => [...[...active].sort(() => rng() - 0.5), ...forfeits]
+      const concerned = active.map((id) => profileOfPlayer.get(id)).filter((id): id is string => Boolean(id))
       const actor = concerned.length && chance(0.6) ? pick(concerned) : ADMIN
-      const ranking = [...members].sort(() => rng() - 0.5)
-      if (discipline === 'darts' && chance(0.3)) {
-        // Partie jouée jusqu'au bout : tous finissent sauf le dernier.
+      const ranking = shuffledRanking()
+      if (forfeits.length && active.length && chance(0.3)) {
+        await expectRefusal(
+          as(ADMIN, `select public.submit_group_result($1, $2::uuid[])`, [group.id, [forfeits[0], ...ranking.filter((id) => id !== forfeits[0])]]),
+          'FORFEIT_NOT_LAST',
+          label,
+        )
+        count('groupRefusals')
+      }
+      // Joueur extérieur à la partie, classement incomplet ou avec un intrus : refusés.
+      const outsider = [...accountPlayer].find(([, p]) => !members.includes(p))
+      if (outsider && chance(0.1)) {
+        await expectRefusal(as(outsider[0], `select public.submit_group_result($1, $2::uuid[])`, [group.id, ranking]), 'NOT_MY_MATCH', label)
+        count('groupRefusals')
+      }
+      if (chance(0.05)) {
+        const wrong = chance(0.5) ? ranking.slice(1) : [...ranking.slice(1), outsider?.[1] ?? randomUUID()]
+        await expectRefusal(as(ADMIN, `select public.submit_group_result($1, $2::uuid[])`, [group.id, wrong]), 'INVALID_RANKING', label)
+        count('groupRefusals')
+      }
+      if (discipline === 'darts' && active.length >= 2 && chance(0.3)) {
+        // Partie jouée jusqu'au bout (sans les forfaits, classés ensuite d'office) : tous finissent sauf le dernier.
+        const playedRanking = ranking.filter((id) => active.includes(id))
         await as(actor, `select public.record_dart_group($1, $2, now(), $3::jsonb)`, [
           group.id,
           randomUUID(),
           JSON.stringify(
-            ranking.map((id, i) => {
-              const remaining = i === ranking.length - 1 ? 40 : 0
+            playedRanking.map((id, i) => {
+              const remaining = i === playedRanking.length - 1 ? 40 : 0
               return { player_id: id, rank: i + 1, remaining, darts: 30 + i * 3, points: 301 - remaining }
             }),
           ),
@@ -572,11 +633,56 @@ async function playTournament(index: number) {
         await as(actor, `select public.submit_group_result($1, $2::uuid[])`, [group.id, ranking])
         count('groupsPlayed')
         if (chance(0.15)) {
-          const corrected = [...members].sort(() => rng() - 0.5)
+          const corrected = shuffledRanking()
           await as(actor, `select public.submit_group_result($1, $2::uuid[])`, [group.id, corrected])
           ranking.splice(0, ranking.length, ...corrected)
           count('groupCorrections')
         }
+      }
+      // Second téléphone sur une partie déjà enregistrée : refusé.
+      if (discipline === 'darts' && chance(0.2)) {
+        await expectRefusal(
+          as(actor, `select public.record_dart_group($1, $2, now(), $3::jsonb)`, [
+            group.id,
+            randomUUID(),
+            JSON.stringify(members.map((id, i) => ({ player_id: id, rank: i + 1, remaining: i === members.length - 1 ? 40 : 0, darts: 30, points: 1 }))),
+          ]),
+          'GROUP_ALREADY_PLAYED',
+          label,
+        )
+        count('groupRefusals')
+      }
+      if (actor !== ADMIN) {
+        // Un autre joueur de la partie ne corrige pas le classement saisi par l'auteur.
+        const other = concerned.find((c) => c !== actor)
+        if (other && chance(0.3)) {
+          await expectRefusal(as(other, `select public.submit_group_result($1, $2::uuid[])`, [group.id, ranking]), 'RESULT_LOCKED', label)
+          count('groupRefusals')
+        }
+        // L'auteur, passé 5 minutes : correction refusée.
+        if (chance(0.1)) {
+          await su(`update public.match_groups set result_first_at = now() - interval '6 minutes' where id = $1`, [group.id])
+          await expectRefusal(as(actor, `select public.clear_group_result($1)`, [group.id]), 'RESULT_LOCKED', label)
+          count('groupRefusals')
+        }
+      }
+      // Effacement (auteur dans les 5 minutes ou admin) : la partie est à rejouer, ses places du tableau se vident.
+      if (chance(0.1)) {
+        const [state] = await su<{ result_first_at: Date }>(`select result_first_at from public.match_groups where id = $1`, [group.id])
+        const clearer = actor !== ADMIN && Date.now() - new Date(state.result_first_at).getTime() < 4 * 60_000 ? actor : ADMIN
+        await as(clearer, `select public.clear_group_result($1)`, [group.id])
+        const [cleared] = await su<{ status: string; ranked: number }>(
+          `select g.status, (select count(rank)::int from public.match_group_players where group_id = g.id) as ranked
+           from public.match_groups g where g.id = $1`,
+          [group.id],
+        )
+        assert(cleared.status === 'pending' && cleared.ranked === 0, `${label} : partie ${group.label} mal effacée`)
+        for (const link of group.links) {
+          const [next] = await su<Match>(`select * from public.matches where id = $1`, [link.next_match_id])
+          assert((link.next_slot === 'home' ? next.home_player_id : next.away_player_id) === null, `${label} : place de la partie ${group.label} non vidée`)
+        }
+        count('groupClears')
+        continue
       }
       // Qualifiés placés à leur place du tableau.
       for (const link of group.links) {
@@ -802,6 +908,26 @@ async function playTournament(index: number) {
   // ---------------------------------------------------------------- Fin du tournoi : invariants
   const end = await loadBundle(tournamentId)
   const roundOf = new Map(end.rounds.map((r) => [r.id, r]))
+  // Parties à plusieurs : toutes jouées, chaque qualifié à sa place du tableau, classements complets.
+  for (const group of end.groups ?? []) {
+    assert(group.status === 'played', `${label} : partie ${group.label} non jouée en fin de tournoi`)
+    const ranks = group.players.map((p) => p.rank).sort()
+    assert(ranks.join() === group.players.map((_, i) => i + 1).join(), `${label} : classement de la partie ${group.label} incomplet`)
+    for (const link of group.links) {
+      const next = end.matches.find((m) => m.id === link.next_match_id) as Match
+      // Le joueur est dans le match prévu (l'admin a pu inverser domicile et extérieur), sauf s'il a été
+      // remplacé ensuite : la partie garde son classement, le tableau le remplaçant.
+      const expectedPlayer = group.players.find((p) => p.rank === link.rank)?.player_id ?? null
+      const entered = await su(`select 1 from public.tournament_entries where tournament_id = $1 and player_id = $2`, [
+        tournamentId,
+        expectedPlayer,
+      ])
+      assert(
+        [next.home_player_id, next.away_player_id].includes(expectedPlayer) || entered.length === 0,
+        `${label} : ${link.rank}e de la partie ${group.label} absent du tableau`,
+      )
+    }
+  }
   for (const m of end.matches) {
     assert(['played', 'bye', 'walkover', 'cancelled'].includes(m.status), `${label} : match resté « ${m.status} »`)
     if (m.status !== 'cancelled') assert(m.winner_player_id, `${label} : match « ${m.status} » sans vainqueur`)
