@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Notice, PrimaryButton, SecondaryButton } from '../../components/ui.tsx'
-import { validateDrawConfig } from '../../lib/draw/plan.ts'
+import { groupLayoutLabel, validateDrawConfig } from '../../lib/draw/plan.ts'
 import {
   addEntry,
   computeDraw,
@@ -23,7 +23,13 @@ import {
 } from './api.ts'
 import { sortRounds } from './display.ts'
 import { PeoplePicker } from './PeoplePicker.tsx'
-import { computeQualificationFinal, qualificationMatches, qualificationRounds, qualificationStandings } from './qualification.ts'
+import {
+  computeQualificationFinal,
+  groupStageLayouts,
+  qualificationMatches,
+  qualificationRounds,
+  qualificationStandings,
+} from './qualification.ts'
 import { computeFinalPhase } from './standings.ts'
 import { TournamentForm } from './TournamentForm.tsx'
 import { NEXT_STAGE_LABELS, PAIRING_LABELS, type Round, type TournamentBundle, type TournamentStatus } from './types.ts'
@@ -82,14 +88,20 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
   const finalPhaseHasResults = matches.some(
     (m) => finalRounds.some((r) => r.id === m.round_id) && ['played', 'walkover', 'cancelled'].includes(m.status),
   )
-  const finalPhase =
-    isRunning && !finalPhaseExists
-      ? hasPools
-        ? computeFinalPhase(bundle)
-        : hasQualification
-          ? computeQualificationFinal(bundle)
-          : null
-      : null
+  // Parties à plusieurs : répartitions possibles (la première est proposée), au choix de l'admin.
+  const layouts = hasQualification && isRunning && !finalPhaseExists ? groupStageLayouts(bundle) : []
+  const [layoutIndex, setLayoutIndex] = useState(0)
+  const finalPhase = useMemo(
+    () =>
+      isRunning && !finalPhaseExists
+        ? hasPools
+          ? computeFinalPhase(bundle)
+          : hasQualification
+            ? computeQualificationFinal(bundle, layoutIndex)
+            : null
+        : null,
+    [bundle, isRunning, finalPhaseExists, hasPools, hasQualification, layoutIndex],
+  )
   const firstPhase = hasQualification ? 'qualification' : 'poule'
 
   function generate() {
@@ -409,10 +421,34 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
           ) : finalPhase?.ok ? (
             <>
               {hasQualification ? (
-                <p className="text-sm text-muted">
-                  Qualification terminée : {qualificationStandings(bundle)?.qualified.length ?? 0} qualifiés. Étape
-                  avant le tableau : {NEXT_STAGE_LABELS[tournament.qualification_next_stage ?? 'preliminary'].toLowerCase()}.
-                </p>
+                <>
+                  <p className="text-sm text-muted">
+                    Qualification terminée : {qualificationStandings(bundle)?.qualified.length ?? 0} qualifiés. Étape
+                    avant le tableau : {NEXT_STAGE_LABELS[tournament.qualification_next_stage ?? 'preliminary'].toLowerCase()}.
+                  </p>
+                  {layouts.length > 0 && (
+                    <label className="block space-y-1">
+                      <span className="text-sm font-semibold">Répartition des qualifiés</span>
+                      <select
+                        className="min-h-11 w-full border-2 border-black bg-white px-2 text-[15px]"
+                        value={layoutIndex}
+                        onChange={(e) => setLayoutIndex(Number(e.target.value))}
+                      >
+                        {layouts.slice(0, 6).map((layout, i) => (
+                          <option key={i} value={i}>
+                            {groupLayoutLabel(layout)} → {layout.toBracket} au tableau
+                            {layout.byes ? `, ${layout.byes} exempt${layout.byes > 1 ? 's' : ''}` : ''}
+                            {i === 0 ? ' (proposée)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="block text-xs text-muted">
+                        Proposée : le tableau le plus complet (le moins d’exempts), puis le moins de qualifiés directs.
+                        Composition des parties et qualifiés directs tirés au sort à la génération.
+                      </span>
+                    </label>
+                  )}
+                </>
               ) : (
                 <p className="text-sm text-muted">
                   Toutes les poules sont terminées et départagées. Placement des qualifiés :{' '}

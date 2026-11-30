@@ -7,6 +7,7 @@ function sameTarget(a: MatchContext, b: MatchContext): boolean {
     const ids = (c: MatchContext) => c.players.map((p) => p.playerId).sort().join()
     return a.poolId === b.poolId && ids(a) === ids(b)
   }
+  if (a.kind === 'group' && b.kind === 'group') return a.groupId === b.groupId
   return false
 }
 

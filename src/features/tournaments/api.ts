@@ -7,6 +7,7 @@ import type {
   Entry,
   Location,
   Match,
+  MatchGroup,
   Player,
   Pool,
   PoolTiebreak,
@@ -46,7 +47,7 @@ export async function loadTournament(id: string): Promise<TournamentBundle | nul
   const client = db()
   const tournament = check(await client.from('tournaments').select(TOURNAMENT_COLUMNS).eq('id', id).maybeSingle()) as Tournament | null
   if (!tournament) return null
-  const [entries, pools, rounds, matches, locations] = await Promise.all([
+  const [entries, pools, rounds, matches, locations, groups] = await Promise.all([
     client.from('tournament_entries').select('tournament_id, player_id, pool_id').eq('tournament_id', id),
     client.from('pools').select('id, tournament_id, label').eq('tournament_id', id).order('label'),
     client
@@ -61,7 +62,15 @@ export async function loadTournament(id: string): Promise<TournamentBundle | nul
       .eq('tournament_id', id)
       .order('position'),
     client.from('locations').select('id, name').order('name'),
+    client
+      .from('match_groups')
+      .select(
+        'id, tournament_id, round_id, label, position, qualifiers, status, result_by, result_by_admin, result_first_at, result_at, scheduled_at, location_id, schedule_by, players:match_group_players(player_id, rank), links:match_group_links(rank, next_match_id, next_slot)',
+      )
+      .eq('tournament_id', id)
+      .order('position'),
   ])
+  const groupRows = check(groups) as MatchGroup[]
   const entryRows = check(entries) as Entry[]
   type SetRow = { set_number: number; home_points: number; away_points: number }
   const rawMatches = check(matches) as (Match & { match_sets: SetRow[] | null })[]
@@ -81,6 +90,7 @@ export async function loadTournament(id: string): Promise<TournamentBundle | nul
   for (const m of matchRows) {
     for (const p of [m.home_player_id, m.away_player_id, m.winner_player_id]) if (p) playerIds.add(p)
   }
+  for (const g of groupRows) for (const p of g.players) playerIds.add(p.player_id)
   const players = playerIds.size
     ? (check(await client.from('players').select('id, profile_id, full_name').in('id', [...playerIds])) as Player[])
     : []
@@ -98,7 +108,9 @@ export async function loadTournament(id: string): Promise<TournamentBundle | nul
     : []
   // Auteurs des résultats : les spectateurs ne lisent pas les profils (liste vide, sans erreur).
   const authorIds = [
-    ...new Set([...matchRows, ...tiebreaks].map((m) => m.result_by).filter((id): id is string => Boolean(id))),
+    ...new Set(
+      [...matchRows, ...tiebreaks, ...groupRows].map((m) => m.result_by).filter((id): id is string => Boolean(id)),
+    ),
   ]
   const authorRows = authorIds.length
     ? ((await client.from('profiles').select('id, full_name').in('id', authorIds)).data ?? [])
@@ -111,6 +123,7 @@ export async function loadTournament(id: string): Promise<TournamentBundle | nul
     players: new Map(players.map((p) => [p.id, p])),
     pools: poolRows,
     tiebreaks,
+    groups: groupRows,
     locations: check(locations) as Location[],
     rounds: check(rounds) as Round[],
     matches: matchRows,
@@ -368,6 +381,21 @@ export async function submitTiebreak(poolId: string, ranking: string[]): Promise
 
 export async function generateFinalPhase(tournamentId: string, draw: DrawResult): Promise<void> {
   check(await db().rpc('admin_generate_final_phase', { p_tournament_id: tournamentId, p_plan: draw.plan }))
+}
+
+/** Classement complet d'une partie à plusieurs (joueurs du premier au dernier). */
+export async function submitGroupResult(groupId: string, ranking: string[]): Promise<void> {
+  check(await db().rpc('submit_group_result', { p_group_id: groupId, p_ranking: ranking }))
+}
+
+/** Efface le résultat d'une partie à plusieurs. */
+export async function clearGroupResult(groupId: string): Promise<void> {
+  check(await db().rpc('clear_group_result', { p_group_id: groupId }))
+}
+
+/** Horaire et lieu d'une partie à plusieurs. */
+export async function setGroupSchedule(groupId: string, scheduledAt: string | null, locationId: string | null): Promise<void> {
+  check(await db().rpc('set_group_schedule', { p_group_id: groupId, p_scheduled_at: scheduledAt, p_location_id: locationId }))
 }
 
 /** Phase finale d'un tournoi avec qualification (classement des qualifiés calculé par le site). */

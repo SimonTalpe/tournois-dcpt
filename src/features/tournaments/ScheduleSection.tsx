@@ -5,9 +5,12 @@ import { setSchedule } from './api.ts'
 import type { Location, Match } from './types.ts'
 
 type Props = {
-  match: Match
+  /** Match ou partie à plusieurs : identifiant, horaire et lieu actuels. */
+  match: Pick<Match, 'id' | 'scheduled_at' | 'location_id'>
   locations: Location[]
   canEdit: boolean
+  /** Enregistrement (par défaut : horaire d'un match). */
+  save?: (id: string, scheduledAt: string | null, locationId: string | null) => Promise<void>
   /** Après un enregistrement : recharger le tournoi (la fenêtre reste ouverte). */
   onSaved: () => Promise<void>
 }
@@ -15,7 +18,7 @@ type Props = {
 const SLOTS = timeSlots()
 
 /** Lieu et horaire d'un match : affichage, et formulaire pour les joueurs du match et l'admin. */
-export function ScheduleSection({ match, locations, canEdit, onSaved }: Props) {
+export function ScheduleSection({ match, locations, canEdit, onSaved, save: persist = setSchedule }: Props) {
   const current = match.scheduled_at ? toParisParts(match.scheduled_at) : { date: '', time: '' }
   const [editing, setEditing] = useState(false)
   const [date, setDate] = useState(current.date)
@@ -31,7 +34,7 @@ export function ScheduleSection({ match, locations, canEdit, onSaved }: Props) {
     setBusy(true)
     setError(null)
     try {
-      await setSchedule(
+      await persist(
         match.id,
         clear || !date ? null : parisToIso(date, time),
         clear || !locationId ? null : locationId,

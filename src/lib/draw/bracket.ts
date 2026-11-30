@@ -2,13 +2,19 @@ import { coinFlip } from './random.ts'
 import type { PlanLink, PlanMatch, PlanRound, Rng, Slot } from './types.ts'
 
 /** Participant d'un tableau : joueur connu, ou perdant d'un match (consolante alimentée en cours de tournoi). */
-export type Entrant = { kind: 'player'; playerId: string } | { kind: 'loser'; matchKey: string }
+export type Entrant =
+  | { kind: 'player'; playerId: string }
+  | { kind: 'loser'; matchKey: string }
+  /** Qualifié d'une partie à plusieurs (rang 1 = premier), connu plus tard. */
+  | { kind: 'group'; groupKey: string; rank: number }
 
 export type BuiltBracket = {
   rounds: PlanRound[]
   matches: PlanMatch[]
   /** Liens « perdant de tel match → ici » à poser sur les matchs d'origine (consolante). */
   feederLinks: { fromMatchKey: string; link: PlanLink }[]
+  /** Places du tableau réservées aux qualifiés des parties à plusieurs. */
+  groupLinks: { groupKey: string; rank: number; link: PlanLink }[]
 }
 
 /** Plus petite puissance de 2 ≥ n. */
@@ -110,8 +116,11 @@ export function buildBracket(
 
   const matchesByKey = new Map(byRound.flat().map((m) => [m.key, m]))
   const feederLinks: BuiltBracket['feederLinks'] = []
+  const groupLinks: BuiltBracket['groupLinks'] = []
   const place = (match: PlanMatch, slot: Slot, entrant: Entrant) => {
     if (entrant.kind === 'player') match[slot] = entrant.playerId
+    else if (entrant.kind === 'group')
+      groupLinks.push({ groupKey: entrant.groupKey, rank: entrant.rank, link: { matchKey: match.key, slot } })
     else feederLinks.push({ fromMatchKey: entrant.matchKey, link: { matchKey: match.key, slot } })
   }
 
@@ -137,5 +146,5 @@ export function buildBracket(
     }
   })
 
-  return { rounds, matches: byRound.flat(), feederLinks }
+  return { rounds, matches: byRound.flat(), feederLinks, groupLinks }
 }

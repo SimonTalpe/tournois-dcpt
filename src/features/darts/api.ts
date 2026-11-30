@@ -87,6 +87,18 @@ export async function recordDartTiebreak(poolId: string, leg: RecordedLeg): Prom
   if (error) throw new DartsError(translateError(error))
 }
 
+/** Partie à plusieurs jouée au compteur : classement reporté dans le tournoi. */
+export async function recordDartGroup(groupId: string, leg: RecordedLeg): Promise<void> {
+  if (!supabase) throw new DartsError("Le site n'est pas relié à la base de données.")
+  const { error } = await supabase.rpc('record_dart_group', {
+    p_group_id: groupId,
+    p_game_id: leg.game_id,
+    p_started_at: leg.started_at,
+    p_players: leg.players,
+  })
+  if (error) throw new DartsError(translateError(error))
+}
+
 export type LegDetail = {
   leg_number: number
   players: { player_id: string; rank: number; finished: boolean; remaining: number; darts: number; points: number }[]

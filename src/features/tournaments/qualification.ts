@@ -1,4 +1,4 @@
-import { buildQualificationFinal, type DrawResult } from '../../lib/draw/plan.ts'
+import { buildGroupStage, buildQualificationFinal, groupLayouts, type DrawResult, type GroupLayout } from '../../lib/draw/plan.ts'
 import {
   computeQualification,
   expectedQualifierCount,
@@ -53,9 +53,18 @@ export function qualificationOutlook(bundle: TournamentBundle): { qualifiers: nu
   }
 }
 
-/** Phase finale calculée à partir du classement, ou ce qui manque. */
+/** Répartitions possibles en parties à plusieurs (la première est proposée), une fois la qualification terminée. */
+export function groupStageLayouts(bundle: TournamentBundle): GroupLayout[] {
+  const standings = qualificationStandings(bundle)
+  const { tournament } = bundle
+  if (!standings?.complete || tournament.qualification_next_stage !== 'groups') return []
+  return groupLayouts(standings.qualified.length, tournament.group_size ?? 3, tournament.group_qualifiers ?? 2)
+}
+
+/** Phase finale calculée à partir du classement, ou ce qui manque. layoutIndex : répartition choisie (parties). */
 export function computeQualificationFinal(
   bundle: TournamentBundle,
+  layoutIndex = 0,
 ): { ok: true; draw: DrawResult } | { ok: false; problems: string[] } {
   const standings = qualificationStandings(bundle)
   if (!standings) return { ok: false, problems: ['Ce tournoi n’a pas de phase de qualification.'] }
@@ -63,13 +72,39 @@ export function computeQualificationFinal(
     const remaining = standings.rows.filter((r) => r.status === 'playing' || r.status === 'waiting').length
     return { ok: false, problems: [`Qualification en cours : ${remaining} joueur(s) encore en lice.`] }
   }
+  if (standings.qualified.length < 2) return { ok: false, problems: ['Il faut au moins 2 qualifiés.'] }
   const stage = bundle.tournament.qualification_next_stage ?? 'preliminary'
   if (stage === 'groups') {
-    return { ok: false, problems: ['Les parties à plusieurs arrivent bientôt : choisis une autre étape en attendant.'] }
+    const layout = groupStageLayouts(bundle)[layoutIndex]
+    if (!layout) {
+      return { ok: false, problems: ['Pas assez de qualifiés pour des parties à plusieurs : choisis une autre étape.'] }
+    }
+    const lossesOf = new Map(standings.rows.map((r) => [r.playerId, r.losses]))
+    const pairs = new Set(
+      qualificationMatches(bundle)
+        .filter((m) => m.home_player_id && m.away_player_id)
+        .map((m) => [m.home_player_id, m.away_player_id].sort().join('|')),
+    )
+    return {
+      ok: true,
+      draw: buildGroupStage(
+        standings.qualified.map((playerId) => ({ playerId, losses: lossesOf.get(playerId) ?? 0 })),
+        {
+          layout,
+          perGroup: bundle.tournament.group_qualifiers ?? 2,
+          thirdPlace: bundle.tournament.third_place,
+          met: (a, b) => pairs.has([a, b].sort().join('|')),
+        },
+      ),
+    }
   }
-  if (standings.qualified.length < 2) return { ok: false, problems: ['Il faut au moins 2 qualifiés.'] }
   return {
     ok: true,
     draw: buildQualificationFinal(standings.qualified, { nextStage: stage, thirdPlace: bundle.tournament.third_place }),
   }
+}
+
+/** Partie à plusieurs : joueurs dans l'ordre d'arrivée (si jouée), sinon par nom. */
+export function groupRanking(group: { players: { player_id: string; rank: number | null }[] }): string[] {
+  return [...group.players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99)).map((p) => p.player_id)
 }

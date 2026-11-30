@@ -57,8 +57,8 @@ async function loadHome(): Promise<HomeData> {
   }
 }
 
-const matchLink = (item: { tournament: { id: string }; match: { id: string } }) =>
-  `/tournois/${item.tournament.id}?match=${item.match.id}`
+const matchLink = (item: { tournament: { id: string }; match: { id: string }; link?: string }) =>
+  item.link ?? `/tournois/${item.tournament.id}?match=${item.match.id}`
 
 /**
  * Accueil, design « Ordre du jeu » : la date du jour en très grand, tes matchs (ou le prochain match pour

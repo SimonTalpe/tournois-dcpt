@@ -1,7 +1,7 @@
-import { bracketOrder, buildBracket, matchKey, meetingRound, nextPowerOfTwo, type Entrant } from './bracket.ts'
+import { bracketOrder, buildBracket, matchKey, meetingRound, nextPowerOfTwo, type BuiltBracket, type Entrant } from './bracket.ts'
 import { buildPoolMatches, drawPools } from './pools.ts'
 import { coinFlip, shuffle } from './random.ts'
-import type { DrawPlan, PlanMatch, PlanRound, Rng } from './types.ts'
+import type { DrawPlan, PlanGroup, PlanMatch, PlanRound, Rng } from './types.ts'
 
 export type DrawConfig = {
   format: 'knockout' | 'pools_knockout' | 'qualification_knockout'
@@ -46,13 +46,13 @@ export function validateDrawConfig(config: DrawConfig, playerCount: number): str
 
 /** Tableau principal + options (3e place, consolante) à partir des participants rangés par tête de série. */
 export function buildKnockoutPhase(
-  mainSeeds: readonly string[],
+  mainSeeds: readonly (string | Entrant)[],
   options: { thirdPlace: boolean; consolation: 'first_round_losers' | readonly string[] | null },
   rng: Rng,
-): DrawResult {
+): DrawResult & { groupLinks: BuiltBracket['groupLinks'] } {
   const notes: string[] = []
   const main = buildBracket(
-    mainSeeds.map((playerId) => ({ kind: 'player', playerId }) satisfies Entrant),
+    mainSeeds.map((seed) => (typeof seed === 'string' ? ({ kind: 'player', playerId: seed } satisfies Entrant) : seed)),
     'main',
     rng,
   )
@@ -114,7 +114,7 @@ export function buildKnockoutPhase(
     }
   }
 
-  return { plan: { pools: [], rounds, matches }, notes }
+  return { plan: { pools: [], rounds, matches }, notes, groupLinks: main.groupLinks }
 }
 
 /**
@@ -328,7 +328,7 @@ export function buildQualificationFinal(
   rng: Rng = Math.random,
 ): DrawResult {
   if (rankedQualified.length < 2) throw new Error('Il faut au moins 2 qualifiés')
-  if (config.nextStage === 'groups') throw new Error('Les parties à plusieurs arrivent bientôt')
+  if (config.nextStage === 'groups') throw new Error('Parties à plusieurs : utiliser buildGroupStage')
   const seeds = config.nextStage === 'preliminary' ? [...rankedQualified] : shuffle(rankedQualified, rng)
   const result = buildKnockoutPhase(seeds, { thirdPlace: config.thirdPlace, consolation: null }, rng)
   const size = nextPowerOfTwo(rankedQualified.length)
@@ -337,4 +337,184 @@ export function buildQualificationFinal(
     first.name = 'Tour préliminaire'
   }
   return result
+}
+
+// ---------------------------------------------------------------------------
+// Parties à plusieurs (étape « groups » du format à qualification, décisions des 24 et 30/11/2026)
+// ---------------------------------------------------------------------------
+
+export type GroupLayout = {
+  /** Parties à 3 et à 4 joueurs. */
+  threes: number
+  fours: number
+  /** Qualifiés envoyés directement au tableau final. */
+  directs: number
+  /** Joueurs au tableau final. */
+  toBracket: number
+  /** Places vides du tableau (exempts). */
+  byes: number
+  /** Rencontres de cette étape et du tableau (parties + matchs). */
+  encounters: number
+}
+
+/**
+ * Répartitions possibles des qualifiés en parties de 3 ou 4 (+ quelques qualifiés directs, au plus
+ * taille − 1), de la meilleure à la moins bonne : le moins d'exempts au tableau (puissance de 2),
+ * puis le moins de qualifiés directs, puis le plus de parties à la taille choisie, puis le moins
+ * de rencontres. Ex. 27 qualifiés, parties à 3, 2 qualifiés : 5 parties à 3 + 3 parties à 4 → 16.
+ */
+export function groupLayouts(qualified: number, groupSize: number, perGroup: number): GroupLayout[] {
+  const sizes = [3, 4].filter((size) => size > perGroup)
+  const maxDirects = groupSize - 1
+  const layouts: GroupLayout[] = []
+  for (let threes = 0; threes * 3 <= qualified; threes++) {
+    for (let fours = 0; threes * 3 + fours * 4 <= qualified; fours++) {
+      if ((threes && !sizes.includes(3)) || (fours && !sizes.includes(4)) || threes + fours === 0) continue
+      const directs = qualified - threes * 3 - fours * 4
+      if (directs > maxDirects) continue
+      const toBracket = (threes + fours) * perGroup + directs
+      if (toBracket < 2) continue
+      layouts.push({
+        threes,
+        fours,
+        directs,
+        toBracket,
+        byes: nextPowerOfTwo(toBracket) - toBracket,
+        encounters: threes + fours + toBracket - 1,
+      })
+    }
+  }
+  const offSize = (l: GroupLayout) => (groupSize === 3 ? l.fours : l.threes)
+  return layouts.sort(
+    (a, b) => a.byes - b.byes || a.directs - b.directs || offSize(a) - offSize(b) || a.encounters - b.encounters,
+  )
+}
+
+/** Libellé d'une répartition : « 5 parties à 3 + 3 parties à 4 + 2 qualifiés directs ». */
+export function groupLayoutLabel(layout: GroupLayout): string {
+  const parts = [
+    layout.threes ? `${layout.threes} partie${layout.threes > 1 ? 's' : ''} à 3` : '',
+    layout.fours ? `${layout.fours} partie${layout.fours > 1 ? 's' : ''} à 4` : '',
+    layout.directs ? `${layout.directs} qualifié${layout.directs > 1 ? 's' : ''} direct${layout.directs > 1 ? 's' : ''}` : '',
+  ].filter(Boolean)
+  return parts.join(' + ')
+}
+
+export type GroupStageQualifier = {
+  playerId: string
+  /** 0 : gagnant du round 1 (sans défaite) ; sinon repêché. */
+  losses: number
+}
+
+/**
+ * Parties à plusieurs puis tableau final.
+ * - Qualifiés directs tirés au sort parmi les joueurs sans défaite (gagnants du round 1).
+ * - Composition : les repêchés répartis d'abord (un par partie si possible), complétés par des
+ *   gagnants du round 1, au tirage au sort, en évitant les revanches (plusieurs tirages, le meilleur gardé).
+ * - Tableau : 1ers de partie en têtes de série, puis les qualifiés directs, puis les 2es (3es…) placés
+ *   pour que deux joueurs d'une même partie se rencontrent le plus tard possible (1A–2B, 1B–2A…).
+ */
+export function buildGroupStage(
+  qualifiers: readonly GroupStageQualifier[],
+  options: {
+    layout: GroupLayout
+    perGroup: number
+    thirdPlace: boolean
+    /** Les deux joueurs se sont déjà affrontés en qualification. */
+    met?: (a: string, b: string) => boolean
+  },
+  rng: Rng = Math.random,
+): DrawResult {
+  const { layout, perGroup } = options
+  const met = options.met ?? (() => false)
+  if (layout.threes * 3 + layout.fours * 4 + layout.directs !== qualifiers.length) {
+    throw new Error('Répartition incompatible avec le nombre de qualifiés')
+  }
+
+  // Qualifiés directs : gagnants du round 1 de préférence.
+  const winners = shuffle(qualifiers.filter((q) => q.losses === 0).map((q) => q.playerId), rng)
+  const others = shuffle(qualifiers.filter((q) => q.losses > 0).map((q) => q.playerId), rng)
+  const directs = [...winners, ...others].slice(0, layout.directs)
+  const directSet = new Set(directs)
+  const sizes = [...Array(layout.fours).fill(4), ...Array(layout.threes).fill(3)] as number[]
+
+  // Composition : plusieurs tirages, celui qui a le moins de revanches est gardé.
+  let best: string[][] = []
+  let bestCost = Number.POSITIVE_INFINITY
+  for (let attempt = 0; attempt < 200 && bestCost > 0; attempt++) {
+    const repechage = shuffle(qualifiers.filter((q) => q.losses > 0 && !directSet.has(q.playerId)).map((q) => q.playerId), rng)
+    const firstRound = shuffle(qualifiers.filter((q) => q.losses === 0 && !directSet.has(q.playerId)).map((q) => q.playerId), rng)
+    const groups: string[][] = sizes.map(() => [])
+    // Un repêché par partie, puis on recommence (parties encore incomplètes seulement).
+    let pointer = 0
+    for (const id of repechage) {
+      for (let k = 0; k < groups.length; k++) {
+        const index = (pointer + k) % groups.length
+        if (groups[index].length < sizes[index]) {
+          groups[index].push(id)
+          pointer = index + 1
+          break
+        }
+      }
+    }
+    for (const id of firstRound) {
+      const target = groups.findIndex((members, i) => members.length < sizes[i])
+      groups[target].push(id)
+    }
+    // Ordre des parties au hasard (les parties à 4 ne sont pas toutes en tête).
+    const shuffled = shuffle(groups, rng)
+    let cost = 0
+    for (const members of shuffled) {
+      for (let a = 0; a < members.length; a++) for (let b = a + 1; b < members.length; b++) if (met(members[a], members[b])) cost++
+    }
+    if (cost < bestCost) {
+      best = shuffled
+      bestCost = cost
+    }
+  }
+
+  const planGroups: PlanGroup[] = best.map((playerIds, i) => ({
+    key: `group-${i + 1}`,
+    label: String.fromCharCode(65 + i),
+    position: i + 1,
+    qualifiers: perGroup,
+    playerIds,
+    links: [],
+  }))
+
+  // Têtes de série : 1ers, qualifiés directs, puis 2es, 3es… placés au mieux.
+  const total = layout.toBracket
+  const size = nextPowerOfTwo(total)
+  const seedPools: string[] = planGroups.map((group) => group.label)
+  const seeds: Entrant[] = planGroups.map((group) => ({ kind: 'group', groupKey: group.key, rank: 1 }))
+  directs.forEach((playerId, i) => {
+    seedPools.push(`direct-${i}`)
+    seeds.push({ kind: 'player', playerId })
+  })
+  for (let rank = 2; rank <= perGroup; rank++) {
+    const labels = planGroups.map((group) => group.label)
+    const candidates = labels.length <= 7 ? permutations(labels) : [labels, [...labels].reverse(), shuffle(labels, rng)]
+    let order = candidates[0]
+    let orderCost = Number.POSITIVE_INFINITY
+    for (const candidate of candidates) {
+      const pools = [...seedPools, ...candidate]
+      const cost = samePoolCost(pools, size) * 1000 + partnerMismatches(pools, size)
+      if (cost < orderCost) {
+        order = candidate
+        orderCost = cost
+      }
+    }
+    for (const label of order) {
+      const group = planGroups.find((pg) => pg.label === label) as PlanGroup
+      seedPools.push(label)
+      seeds.push({ kind: 'group', groupKey: group.key, rank })
+    }
+  }
+
+  const knockout = buildKnockoutPhase(seeds, { thirdPlace: options.thirdPlace, consolation: null }, rng)
+  for (const { groupKey, rank, link } of knockout.groupLinks) {
+    ;(planGroups.find((pg) => pg.key === groupKey) as PlanGroup).links.push({ rank, ...link })
+  }
+  for (const group of planGroups) group.links.sort((a, b) => a.rank - b.rank)
+  return { plan: { ...knockout.plan, groups: planGroups }, notes: knockout.notes }
 }

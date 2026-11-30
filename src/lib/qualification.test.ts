@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { buildLaunchDraw, buildQualificationFinal, qualificationRoundName, validateDrawConfig, type DrawConfig } from './draw/plan.ts'
+import {
+  buildGroupStage,
+  buildLaunchDraw,
+  buildQualificationFinal,
+  groupLayoutLabel,
+  groupLayouts,
+  qualificationRoundName,
+  validateDrawConfig,
+  type DrawConfig,
+} from './draw/plan.ts'
 import { seededRng } from './draw/random.ts'
 import {
   computeQualification,
@@ -163,5 +172,65 @@ describe('phase finale après qualification', () => {
   it('aucune étape : tirage au sort', () => {
     const { plan } = buildQualificationFinal(players(6), { nextStage: 'none', thirdPlace: false }, seededRng(2))
     expect(plan.matches.filter((m) => m.roundKey === 'main-1' && m.status === 'bye')).toHaveLength(2)
+  })
+})
+
+describe('parties à plusieurs', () => {
+  const best = (qualified: number) => groupLayouts(qualified, 3, 2)[0]
+
+  it('répartition : meilleure suite de tableau', () => {
+    expect(best(27)).toMatchObject({ threes: 5, fours: 3, directs: 0, toBracket: 16, byes: 0 })
+    expect(best(24)).toMatchObject({ threes: 8, fours: 0, directs: 0, toBracket: 16 })
+    expect(best(11)).toMatchObject({ threes: 3, fours: 0, directs: 2, toBracket: 8 })
+    expect(best(10)).toMatchObject({ threes: 3, fours: 0, directs: 1, toBracket: 7 })
+    expect(best(12)).toMatchObject({ threes: 4, fours: 0, toBracket: 8 })
+    expect(best(13)).toMatchObject({ threes: 3, fours: 1, toBracket: 8 })
+    expect(best(14)).toMatchObject({ threes: 2, fours: 2, toBracket: 8 })
+    expect(best(9)).toMatchObject({ threes: 3, fours: 0, directs: 0, toBracket: 6 })
+    expect(groupLayoutLabel(best(27))).toBe('5 parties à 3 + 3 parties à 4')
+    expect(groupLayoutLabel(best(11))).toBe('3 parties à 3 + 2 qualifiés directs')
+  })
+
+  it('parties à 4 avec 3 qualifiés : seulement des parties à 4', () => {
+    expect(groupLayouts(12, 4, 3).every((l) => l.threes === 0)).toBe(true)
+  })
+
+  it('composition, qualifiés directs et places au tableau', () => {
+    const qualifiers = players(11).map((playerId, i) => ({ playerId, losses: i < 7 ? 0 : 1 }))
+    const layout = best(11)
+    const met = (a: string, b: string) => [a, b].sort().join() === 'p1,p2'
+    const { plan } = buildGroupStage(qualifiers, { layout, perGroup: 2, thirdPlace: true, met }, seededRng(5))
+    const groups = plan.groups ?? []
+    expect(groups.map((g) => g.playerIds.length).sort()).toEqual([3, 3, 3])
+    // Un repêché par partie (p8 à p11 : 4 repêchés pour 3 parties → au moins 1 par partie).
+    expect(groups.every((g) => g.playerIds.some((id) => Number(id.slice(1)) >= 8))).toBe(true)
+    expect(groups.some((g) => g.playerIds.includes('p1') && g.playerIds.includes('p2'))).toBe(false)
+    // 2 qualifiés directs, gagnants du round 1, au 1er tour du tableau.
+    const inGroups = new Set(groups.flatMap((g) => g.playerIds))
+    const directs = players(11).filter((id) => !inGroups.has(id))
+    expect(directs).toHaveLength(2)
+    expect(directs.every((id) => Number(id.slice(1)) <= 7)).toBe(true)
+    const firstRound = plan.matches.filter((m) => m.roundKey === 'main-1')
+    expect(firstRound.flatMap((m) => [m.home, m.away]).filter(Boolean).sort()).toEqual(directs.sort())
+    // Chaque partie : un lien par qualifié, vers des places différentes ; tableau de 8 sans exempt.
+    expect(groups.every((g) => g.links.map((l) => l.rank).join() === '1,2')).toBe(true)
+    const slots = groups.flatMap((g) => g.links.map((l) => `${l.matchKey}:${l.slot}`))
+    expect(new Set(slots).size).toBe(6)
+    expect(firstRound).toHaveLength(4)
+    expect(firstRound.every((m) => m.status === 'pending')).toBe(true)
+    // Le 1er et le 2e d'une même partie ne se rencontrent pas au 1er tour.
+    for (const g of groups) {
+      const [first, second] = g.links
+      expect(first.matchKey === second.matchKey).toBe(false)
+    }
+  })
+
+  it('27 qualifiés : 8 parties, tableau de 16 complet', () => {
+    const qualifiers = players(27).map((playerId, i) => ({ playerId, losses: i < 18 ? 0 : 1 }))
+    const { plan } = buildGroupStage(qualifiers, { layout: best(27), perGroup: 2, thirdPlace: false }, seededRng(9))
+    expect(plan.groups?.map((g) => g.playerIds.length).sort()).toEqual([3, 3, 3, 3, 3, 4, 4, 4])
+    expect(plan.matches.filter((m) => m.roundKey === 'main-1')).toHaveLength(8)
+    expect(plan.matches.some((m) => m.status === 'bye')).toBe(false)
+    expect(plan.groups?.every((g) => g.playerIds.filter((id) => Number(id.slice(1)) > 18).length >= 1)).toBe(true)
   })
 })
