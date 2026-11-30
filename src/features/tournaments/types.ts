@@ -175,8 +175,8 @@ export type MatchGroup = {
   scheduled_at: string | null
   location_id: string | null
   schedule_by: string | null
-  /** Joueurs et place à l'arrivée (null tant que la partie n'est pas jouée). */
-  players: { player_id: string; rank: number | null }[]
+  /** Joueurs et place à l'arrivée (null tant que la partie n'est pas jouée) ; forfait : classé d'office derrière. */
+  players: { player_id: string; rank: number | null; forfeit: boolean }[]
   /** Place au tableau de chaque qualifié. */
   links: { rank: number; next_match_id: string; next_slot: 'home' | 'away' }[]
 }

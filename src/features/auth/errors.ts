@@ -58,6 +58,7 @@ const MESSAGES_BY_DB_ERROR: Record<string, string> = {
   BYE_SWAP_NOT_ALLOWED:
     'Exemption impossible à donner à ce joueur : il doit avoir le même bilan, un match du même round pas encore joué, et l’exempté actuel ne doit pas avoir joué depuis.',
   INVALID_RANKING: 'Classement incomplet : chaque joueur de la partie doit avoir une place différente.',
+  FORFEIT_NOT_LAST: 'Un joueur déclaré forfait est forcément classé derrière les autres joueurs de la partie.',
   GROUP_ALREADY_PLAYED: 'Le classement de cette partie a déjà été enregistré (sur un autre appareil ?).',
   QUALIFICATION_LOOP: 'Erreur inattendue dans la création des matchs de qualification. Préviens l’administrateur.',
   FINAL_PHASE_EXISTS:

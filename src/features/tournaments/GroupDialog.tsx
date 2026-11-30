@@ -28,6 +28,9 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
   const { tournament, players, authors } = bundle
   const name = (id: string | null) => (id ? (players.get(id)?.full_name ?? 'Joueur inconnu') : '—')
   const ids = group.players.map((p) => p.player_id)
+  // Joueurs déclarés forfait : classés d'office derrière les autres, hors du compteur.
+  const forfeitIds = group.players.filter((p) => p.forfeit).map((p) => p.player_id)
+  const activeIds = ids.filter((id) => !forfeitIds.includes(id))
   const round = bundle.rounds.find((r) => r.id === group.round_id)
   const played = group.status === 'played'
   const ranking = groupRanking(group)
@@ -35,7 +38,9 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
     () => new Map((qualificationStandings(bundle)?.rows ?? []).map((r) => [r.playerId, r.losses])),
     [bundle],
   )
-  const [places, setPlaces] = useState<string[]>(() => (played ? ranking : ids.map(() => '')))
+  const [places, setPlaces] = useState<string[]>(() =>
+    played ? ranking.filter((id) => !forfeitIds.includes(id)) : activeIds.map(() => ''),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
@@ -71,16 +76,20 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
   }
 
   function save() {
-    // La dernière place se déduit des autres.
+    // La dernière place (avant les forfaits) se déduit des autres.
     const filled = [...places]
-    const missing = ids.filter((id) => !filled.includes(id))
-    if (filled.filter(Boolean).length === ids.length - 1 && missing.length === 1) filled[filled.indexOf('')] = missing[0]
-    if (filled.some((id) => !id) || new Set(filled).size !== ids.length) {
+    const missing = activeIds.filter((id) => !filled.includes(id))
+    if (filled.filter(Boolean).length === activeIds.length - 1 && missing.length === 1)
+      filled[filled.indexOf('')] = missing[0]
+    if (filled.some((id) => !id) || new Set(filled).size !== activeIds.length) {
       return setError('Choisis un joueur différent pour chaque place.')
     }
-    const summary = filled.map((id, i) => `${i + 1}. ${name(id)}`).join('\n')
+    const full = [...filled, ...forfeitIds]
+    const summary = full
+      .map((id, i) => `${i + 1}. ${name(id)}${forfeitIds.includes(id) ? ' (forfait)' : ''}`)
+      .join('\n')
     if (!window.confirm(`Enregistrer ce classement ?\n\n${summary}`)) return
-    return run(() => submitGroupResult(group.id, filled))
+    return run(() => submitGroupResult(group.id, full))
   }
 
   function clear() {
@@ -99,7 +108,7 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
       groupId: group.id,
       start: round.dart_start === 501 ? 501 : 301,
       doubleOut: round.dart_double_out,
-      players: ids.map((id) => ({ playerId: id, name: name(id) })),
+      players: activeIds.map((id) => ({ playerId: id, name: name(id) })),
     })
     if (ready) navigate('/compteur')
   }
@@ -138,6 +147,7 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
           {(played ? ranking : ids).map((id) => {
             const rank = group.players.find((p) => p.player_id === id)?.rank ?? null
             const qualified = rank !== null && rank <= group.qualifiers
+            const forfeit = forfeitIds.includes(id)
             return (
               <li
                 key={id}
@@ -151,22 +161,26 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
                 </span>
                 <span
                   className={`shrink-0 border px-1.5 py-0.5 text-[12px] font-semibold ${
-                    rank !== null
-                      ? qualified
-                        ? 'border-black bg-black text-white'
-                        : 'border-dashed border-muted text-muted'
-                      : (lossesOf.get(id) ?? 0) > 0
-                        ? 'border-ochre-text text-ochre-text'
-                        : 'border-black'
+                    forfeit && rank === null
+                      ? 'border-dashed border-muted text-muted'
+                      : rank !== null
+                        ? qualified
+                          ? 'border-black bg-black text-white'
+                          : 'border-dashed border-muted text-muted'
+                        : (lossesOf.get(id) ?? 0) > 0
+                          ? 'border-ochre-text text-ochre-text'
+                          : 'border-black'
                   }`}
                 >
-                  {rank !== null
-                    ? qualified
-                      ? 'Qualifié'
-                      : 'Éliminé'
-                    : (lossesOf.get(id) ?? 0) > 0
-                      ? 'Repêché'
-                      : 'Gagnant du round 1'}
+                  {forfeit && rank === null
+                    ? 'Forfait'
+                    : rank !== null
+                      ? qualified
+                        ? 'Qualifié'
+                        : 'Éliminé'
+                      : (lossesOf.get(id) ?? 0) > 0
+                        ? 'Repêché'
+                        : 'Gagnant du round 1'}
                 </span>
               </li>
             )
@@ -199,7 +213,7 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
         )}
         {error && <Notice tone="error">{error}</Notice>}
 
-        {canEdit && isDarts && !played && (
+        {canEdit && isDarts && !played && activeIds.length >= 2 && (
           <div className="space-y-1">
             <button
               type="button"
@@ -221,7 +235,7 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
             {rights.deadline && (
               <p className="text-xs text-muted">Correction possible jusqu’à {timeFormat.format(rights.deadline)}.</p>
             )}
-            {ids.map((_, i) => (
+            {activeIds.map((_, i) => (
               <label key={i} className="block space-y-1">
                 <span className="text-sm font-semibold">{place(i + 1)}</span>
                 <select
@@ -233,14 +247,21 @@ export function GroupDialog({ bundle, group, viewer, onClose, onSaved }: Props) 
                     setError(null)
                   }}
                 >
-                  <option value="">{i === ids.length - 1 ? 'Le dernier, déduit des autres' : 'Choisis un joueur'}</option>
-                  {ids.map((id) => (
+                  <option value="">
+                    {i === activeIds.length - 1 ? 'Le dernier, déduit des autres' : 'Choisis un joueur'}
+                  </option>
+                  {activeIds.map((id) => (
                     <option key={id} value={id}>
                       {name(id)}
                     </option>
                   ))}
                 </select>
               </label>
+            ))}
+            {forfeitIds.map((id, i) => (
+              <p key={id} className="text-sm">
+                <span className="font-semibold">{place(activeIds.length + i + 1)}</span> : {name(id)} (forfait)
+              </p>
             ))}
             <button
               type="button"
