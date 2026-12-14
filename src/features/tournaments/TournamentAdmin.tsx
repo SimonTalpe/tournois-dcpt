@@ -3,6 +3,7 @@ import { Notice, PrimaryButton, SecondaryButton } from '../../components/ui.tsx'
 import { groupLayoutLabel, validateDrawConfig } from '../../lib/draw/plan.ts'
 import {
   addEntry,
+  addQualificationPlayers,
   computeDraw,
   createNextQualificationRound,
   deleteTournament,
@@ -31,6 +32,7 @@ import {
   qualificationStandings,
 } from './qualification.ts'
 import { computeFinalPhase } from './standings.ts'
+import { lateEntryAlerts, lateEntryCountProblem, stageOutlook, type TournamentShape } from '../../lib/lateEntry.ts'
 import { TournamentForm } from './TournamentForm.tsx'
 import { NEXT_STAGE_LABELS, PAIRING_LABELS, type Round, type TournamentBundle, type TournamentStatus } from './types.ts'
 
@@ -151,6 +153,51 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
     })
     .filter((b) => b.candidates.length > 0)
   const [byeChoice, setByeChoice] = useState<Record<string, string>>({})
+
+  // Ajout de joueurs pendant le round 1 (doc 09) : tant qu'un match du round 1 reste à jouer.
+  const [lateAdds, setLateAdds] = useState<{ id: string; label: string }[]>([])
+  const round1 = qRounds.find((r) => r.round_number === 1)
+  const lateEntryOpen =
+    hasQualification &&
+    isRunning &&
+    !finalPhaseExists &&
+    Boolean(round1 && qMatches.some((m) => m.round_id === round1.id && m.status === 'pending'))
+  const round1Bye = round1 ? qMatches.find((m) => m.round_id === round1.id && m.status === 'bye') : undefined
+  const lateProblem = lateEntryCountProblem(lateAdds.length, Boolean(round1Bye))
+  const lateAlerts = useMemo(() => {
+    if (!lateEntryOpen || lateAdds.length === 0) return []
+    const shape = (players: number): TournamentShape => ({
+      players,
+      wins: tournament.qualification_wins ?? 1,
+      losses: tournament.qualification_losses ?? 2,
+      stage: tournament.qualification_next_stage ?? 'preliminary',
+      groupSize: tournament.group_size,
+      groupQualifiers: tournament.group_qualifiers,
+    })
+    return lateEntryAlerts(
+      stageOutlook(shape(entries.length)),
+      stageOutlook(shape(entries.length + lateAdds.length)),
+      tournament.qualification_next_stage ?? 'preliminary',
+    )
+  }, [lateEntryOpen, lateAdds.length, entries.length, tournament])
+
+  function confirmLateAdds() {
+    if (lateProblem || lateAdds.length === 0) return
+    const names = lateAdds.map((p) => p.label).join(', ')
+    const pairing = round1Bye
+      ? `${lateAdds.length === 1 ? names : 'Le 1er tiré au sort'} affrontera ${name(round1Bye.home_player_id as string)}, qui n’est plus exempté (il sera notifié)${lateAdds.length > 1 ? ' ; les autres s’affronteront entre eux' : ''}.`
+      : 'Les joueurs ajoutés s’affronteront entre eux (tirage au sort).'
+    const warnings = lateAlerts.map((a) => `${a.level === 'info' ? '' : 'Attention : '}${a.text}`).join('\n• ')
+    if (!window.confirm(`Ajouter ${names} au round 1 ?\n\n${pairing}\n\n• ${warnings}`)) return
+    void run(async () => {
+      const created = await addQualificationPlayers(
+        tournament.id,
+        lateAdds.map((p) => p.id),
+      )
+      setLateAdds([])
+      setMessage(`${lateAdds.length} joueur${lateAdds.length > 1 ? 's' : ''} ajouté${lateAdds.length > 1 ? 's' : ''} : ${created} match${created > 1 ? 's' : ''} au round 1.`)
+    })
+  }
 
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true)
@@ -387,6 +434,68 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
                   </SecondaryButton>
                 </div>
               ))}
+            </div>
+          )}
+          {lateEntryOpen && (
+            <div className="space-y-3 border-t border-black pt-3">
+              <h3 className="text-[15px] font-semibold">Ajouter des joueurs</h3>
+              <p className="text-sm text-muted">
+                Possible tant qu’un match du round 1 reste à jouer.{' '}
+                {round1Bye ? (
+                  <>
+                    <span className="font-semibold text-black">{name(round1Bye.home_player_id as string)}</span> est exempté :
+                    ajoute un nombre impair de joueurs. Le 1er (tiré au sort) l’affronte, les autres s’affrontent entre eux.
+                  </>
+                ) : (
+                  <>Pas d’exempté : ajoute un nombre pair de joueurs, ils s’affrontent entre eux (tirage au sort).</>
+                )}
+              </p>
+              {lateAdds.length > 0 && (
+                <ul className="flex flex-wrap gap-2">
+                  {lateAdds.map((p) => (
+                    <li key={p.id} className="flex items-center gap-2 bg-white py-1 pr-1 pl-3 text-sm">
+                      {p.label}
+                      <SecondaryButton
+                        danger
+                        ariaLabel={`Retirer ${p.label}`}
+                        disabled={busy}
+                        onClick={() => setLateAdds((list) => list.filter((x) => x.id !== p.id))}
+                      >
+                        ✕
+                      </SecondaryButton>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <PeoplePicker
+                excludedPlayerIds={new Set([...enteredIds, ...lateAdds.map((p) => p.id)])}
+                actionLabel="Choisir"
+                onPick={async (playerId, label) => {
+                  setLateAdds((list) => (list.some((p) => p.id === playerId) ? list : [...list, { id: playerId, label }]))
+                }}
+              />
+              {lateAdds.length > 0 && (
+                <>
+                  {lateProblem && <Notice>{lateProblem}</Notice>}
+                  {lateAlerts
+                    .filter((a) => a.level !== 'info')
+                    .map((a) => (
+                      <Notice key={a.text} tone={a.level === 'strong' ? 'error' : 'info'}>
+                        {a.text}
+                      </Notice>
+                    ))}
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+                    {lateAlerts
+                      .filter((a) => a.level === 'info')
+                      .map((a) => (
+                        <li key={a.text}>{a.text}</li>
+                      ))}
+                  </ul>
+                  <PrimaryButton type="button" busy={busy} disabled={Boolean(lateProblem)} onClick={confirmLateAdds}>
+                    Ajouter {lateAdds.length} joueur{lateAdds.length > 1 ? 's' : ''}
+                  </PrimaryButton>
+                </>
+              )}
             </div>
           )}
         </Card>

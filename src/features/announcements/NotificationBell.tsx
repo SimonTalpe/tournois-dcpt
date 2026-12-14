@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useAuth } from '../auth/AuthContext.ts'
 import { DISCIPLINE_LABELS } from '../tournaments/types.ts'
-import { rankedNotificationText, type AppNotification } from './api.ts'
+import { byeCancelledNotificationText, rankedNotificationText, type AppNotification } from './api.ts'
 import { formatDateTime } from './dates.ts'
 import { Icon } from '../../components/ui.tsx'
 import { useNotifications } from './NotificationsContext.ts'
@@ -34,7 +34,10 @@ export function NotificationBell() {
 
   function openNotification(n: AppNotification) {
     setOpen(false)
-    if (n.kind === 'ranked_match' && n.ranked_match_id) {
+    if (n.kind === 'bye_cancelled') {
+      void markRead({ notificationId: n.id })
+      if (n.match && n.match_id) navigate(`/tournois/${n.match.tournament_id}?match=${n.match_id}`)
+    } else if (n.kind === 'ranked_match' && n.ranked_match_id) {
       void markRead({ notificationId: n.id })
       navigate(`/classement?discipline=${n.ranked_match?.discipline ?? 'mini_pong'}&match=${n.ranked_match_id}`)
     } else if (n.announcement_id) {
@@ -83,7 +86,14 @@ export function NotificationBell() {
                     onClick={() => openNotification(n)}
                     className={`flex min-h-11 w-full gap-2 border-b border-black px-3 py-3 text-left text-[15px] leading-snug hover:bg-mist ${n.read_at ? '' : 'bg-ochre-tint'}`}
                   >
-                    {n.kind === 'ranked_match' ? (
+                    {n.kind === 'bye_cancelled' ? (
+                      <span className="min-w-0 flex-1">
+                        <span className={`block ${n.read_at ? '' : 'font-semibold'}`}>
+                          {byeCancelledNotificationText(n, myProfileId)}
+                        </span>
+                        <span className="block text-[13px] text-muted">Qualification · {formatDateTime(n.created_at)}</span>
+                      </span>
+                    ) : n.kind === 'ranked_match' ? (
                       <>
                         <span className="min-w-0 flex-1">
                           <span className={`block ${n.read_at ? '' : 'font-semibold'}`}>
