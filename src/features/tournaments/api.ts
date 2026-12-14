@@ -414,6 +414,20 @@ export async function swapQualificationBye(byeMatchId: string, playerId: string)
 }
 
 /**
+ * Échange deux joueurs du round 1 de la qualification qui n'ont pas encore joué (match à jouer ou exempté) :
+ * chacun prend la place de l'autre. Les joueurs dont l'adversaire change sont notifiés.
+ */
+export async function swapQualificationPlayers(tournamentId: string, playerA: string, playerB: string): Promise<void> {
+  check(
+    await db().rpc('admin_swap_qualification_players', {
+      p_tournament_id: tournamentId,
+      p_player_a: playerA,
+      p_player_b: playerB,
+    }),
+  )
+}
+
+/**
  * Ajoute des joueurs pendant le round 1 de la qualification (doc 09) : le 1er affronte l'exempté
  * s'il y en a un, les autres s'affrontent entre eux. Renvoie le nombre de matchs créés.
  */
