@@ -19,6 +19,7 @@ import {
   resetTournament,
   setTournamentStatus,
   swapQualificationBye,
+  swapQualificationPlayers,
   updateRoundFormat,
   updateTournament,
 } from './api.ts'
@@ -32,6 +33,7 @@ import {
   qualificationStandings,
 } from './qualification.ts'
 import { computeFinalPhase } from './standings.ts'
+import { swappablePlayers, swapPreview } from '../../lib/playerSwap.ts'
 import { lateEntryAlerts, lateEntryCountProblem, stageOutlook, type TournamentShape } from '../../lib/lateEntry.ts'
 import { TournamentForm } from './TournamentForm.tsx'
 import { NEXT_STAGE_LABELS, PAIRING_LABELS, type Round, type TournamentBundle, type TournamentStatus } from './types.ts'
@@ -180,6 +182,32 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
       tournament.qualification_next_stage ?? 'preliminary',
     )
   }, [lateEntryOpen, lateAdds.length, entries.length, tournament])
+
+  // Échange de deux joueurs du round 1 qui n'ont pas encore joué (match à jouer ou exempté).
+  const [swapA, setSwapA] = useState('')
+  const [swapB, setSwapB] = useState('')
+  const round1Matches = round1 ? qMatches.filter((m) => m.round_id === round1.id) : []
+  const swapChoices =
+    hasQualification && isRunning && !finalPhaseExists
+      ? swappablePlayers(round1Matches).sort((a, b) => name(a).localeCompare(name(b), 'fr'))
+      : []
+  const swapOpen = round1Matches.filter((m) => m.status === 'pending' || m.status === 'bye').length >= 2
+  const swapResult = swapA && swapB ? swapPreview(round1Matches, swapA, swapB) : null
+  const facing = (player: string, opponent: string | null) =>
+    opponent ? `${name(player)} affrontera ${name(opponent)}` : `${name(player)} sera exempté`
+
+  function confirmSwap() {
+    if (!swapResult?.ok) return
+    const changes = `${facing(swapA, swapResult.opponentOfA)}.\n${facing(swapB, swapResult.opponentOfB)}.`
+    const text = `Échanger ${name(swapA)} et ${name(swapB)} au round 1 ?\n\n${changes}\n\nHoraires et lieux restent attachés aux matchs. Les joueurs dont l’adversaire change seront notifiés.`
+    if (!window.confirm(text)) return
+    const done = `${name(swapA)} et ${name(swapB)} échangés.`
+    void run(async () => {
+      await swapQualificationPlayers(tournament.id, swapA, swapB)
+      setSwapA('')
+      setSwapB('')
+    }, done)
+  }
 
   function confirmLateAdds() {
     if (lateProblem || lateAdds.length === 0) return
@@ -434,6 +462,53 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
                   </SecondaryButton>
                 </div>
               ))}
+            </div>
+          )}
+          {swapOpen && swapChoices.length >= 2 && (
+            <div className="space-y-3 border-t border-black pt-3">
+              <h3 className="text-[15px] font-semibold">Échanger deux joueurs</h3>
+              <p className="text-sm text-muted">
+                Possible tant que les deux joueurs n’ont pas joué leur premier match (match du round 1 à jouer, ou
+                exempté) : chacun prend la place de l’autre. Les joueurs dont l’adversaire change sont notifiés.
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                {(
+                  [
+                    ['1er joueur', swapA, setSwapA, swapB],
+                    ['2e joueur', swapB, setSwapB, swapA],
+                  ] as const
+                ).map(([label, value, setValue, other]) => (
+                  <select
+                    key={label}
+                    aria-label={`Échange — ${label}`}
+                    className="min-h-11 border-2 border-black bg-white px-2 text-[15px] sm:flex-1"
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  >
+                    <option value="">{`Choisis le ${label}`}</option>
+                    {swapChoices
+                      .filter((id) => id !== other)
+                      .map((id) => (
+                        <option key={id} value={id}>
+                          {name(id)}
+                          {round1Bye?.home_player_id === id ? ' (exempté)' : ''}
+                        </option>
+                      ))}
+                  </select>
+                ))}
+              </div>
+              {swapResult &&
+                (swapResult.ok ? (
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+                    <li>{facing(swapA, swapResult.opponentOfA)}.</li>
+                    <li>{facing(swapB, swapResult.opponentOfB)}.</li>
+                  </ul>
+                ) : (
+                  <Notice>{swapResult.problem}</Notice>
+                ))}
+              <SecondaryButton disabled={busy || !swapResult?.ok} onClick={confirmSwap}>
+                Échanger
+              </SecondaryButton>
             </div>
           )}
           {lateEntryOpen && (

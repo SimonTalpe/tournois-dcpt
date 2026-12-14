@@ -58,6 +58,9 @@ const stats = {
   qualificationLateEntries: 0,
   qualificationLatePlayers: 0,
   qualificationLateByesCancelled: 0,
+  qualificationPlayerSwaps: 0,
+  qualificationPlayerSwapsWithBye: 0,
+  qualificationPlayerSwapRefusals: 0,
   groupStages: 0,
   groupsPlayed: 0,
   groupsByCounter: 0,
@@ -643,6 +646,63 @@ async function playTournament(index: number) {
         const [after] = await su<Match>(`select * from public.matches where id = $1`, [swap[0].bye_id])
         assert(after.home_player_id === swap[0].player_id && after.winner_player_id === swap[0].player_id, `${label} : exempt mal échangé`)
         count('qualificationByeSwaps')
+        continue
+      }
+    }
+
+    // Qualification : parfois, l'admin échange deux joueurs du round 1 qui n'ont pas encore joué
+    // (deux matchs à jouer, ou l'exempté et un joueur). Un joueur dont le match est joué est refusé.
+    if (withQualification && !finalPhaseDone && chance(0.05)) {
+      const r1 = await su<Match>(
+        `select m.* from public.matches m join public.tournament_rounds r on r.id = m.round_id
+         where m.tournament_id = $1 and r.bracket = 'qualification' and r.round_number = 1`,
+        [tournamentId],
+      )
+      const open = r1.filter((m) => m.status === 'pending' || m.status === 'bye')
+      const done = r1.filter((m) => m.status === 'played' || m.status === 'walkover')
+      if (done.length && chance(0.2)) {
+        const played = pick(done).home_player_id as string
+        const other = open.length ? (pick(open).home_player_id as string) : played
+        await expectRefusal(
+          as(ADMIN, `select public.admin_swap_qualification_players($1, $2, $3)`, [tournamentId, played, other]),
+          'PLAYER_SWAP_NOT_ALLOWED',
+          label,
+        )
+        count('qualificationPlayerSwapRefusals')
+        continue
+      }
+      if (open.length >= 2) {
+        const [ma, mb] = [...open].sort(() => rng() - 0.5)
+        const side = (m: Match) => (m.away_player_id && chance(0.5) ? m.away_player_id : m.home_player_id) as string
+        const a = side(ma)
+        const b = side(mb)
+        const byeInvolved = ma.status === 'bye' || mb.status === 'bye'
+        const call = as(ADMIN, `select public.admin_swap_qualification_players($1, $2, $3)`, [tournamentId, a, b])
+        if (byeInvolved) {
+          // L'exempté ne doit pas être déjà engagé plus loin (réglages à 2 ou 3 victoires).
+          const byePlayer = (ma.status === 'bye' ? ma : mb).home_player_id as string
+          const later = await su(
+            `select 1 from public.matches m join public.tournament_rounds r on r.id = m.round_id
+             where m.tournament_id = $1 and r.bracket = 'qualification' and r.round_number > 1
+               and $2 in (m.home_player_id, m.away_player_id)`,
+            [tournamentId, byePlayer],
+          )
+          if (later.length) {
+            await expectRefusal(call, 'BYE_SWAP_NOT_ALLOWED', label)
+            count('qualificationPlayerSwapRefusals')
+            continue
+          }
+        }
+        await call
+        const [na] = await su<Match>(`select * from public.matches where id = $1`, [ma.id])
+        const [nb] = await su<Match>(`select * from public.matches where id = $1`, [mb.id])
+        const playersOf = (m: Match) => [m.home_player_id, m.away_player_id]
+        assert(
+          playersOf(na).includes(b) && !playersOf(na).includes(a) && playersOf(nb).includes(a) && !playersOf(nb).includes(b),
+          `${label} : échange de joueurs mal fait`,
+        )
+        assert(na.status === ma.status && nb.status === mb.status, `${label} : échange de joueurs, statut changé`)
+        count(byeInvolved ? 'qualificationPlayerSwapsWithBye' : 'qualificationPlayerSwaps')
         continue
       }
     }

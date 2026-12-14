@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { byeCancelledNotificationText, rankedNotificationText, type AppNotification } from './api.ts'
+import {
+  byeCancelledNotificationText,
+  opponentChangedNotificationText,
+  qualificationNotificationText,
+  rankedNotificationText,
+  type AppNotification,
+} from './api.ts'
 
 const base: AppNotification = {
   id: 'n1',
@@ -50,6 +56,7 @@ describe('notification d’exemption retirée', () => {
     match_id: 'm1',
     match: {
       tournament_id: 't1',
+      status: 'pending',
       tournament: { name: 'Mini-pong de décembre' },
       home: { full_name: 'Nouveau joueur', profile_id: null },
       away: { full_name: 'Sim', profile_id: 'sim' },
@@ -67,5 +74,42 @@ describe('notification d’exemption retirée', () => {
       'Tu n’es plus exempté au round 1 : un nouveau joueur a été ajouté.',
     )
     expect(byeCancelledNotificationText(base, 'sim')).toBeNull()
+  })
+})
+
+describe('notification d’adversaire changé (échange de joueurs)', () => {
+  const changed: AppNotification = {
+    ...base,
+    kind: 'opponent_changed',
+    ranked_match_id: null,
+    ranked_match: null,
+    match_id: 'm2',
+    match: {
+      tournament_id: 't1',
+      status: 'pending',
+      tournament: { name: 'Fléchettes de décembre' },
+      home: { full_name: 'Sim', profile_id: 'sim' },
+      away: { full_name: 'Alice Martin', profile_id: 'alice' },
+    },
+  }
+  const match = changed.match as NonNullable<AppNotification['match']>
+
+  it('nomme le tournoi et le nouvel adversaire', () => {
+    expect(opponentChangedNotificationText(changed, 'sim')).toBe(
+      'Ton adversaire au round 1 de « Fléchettes de décembre » a changé : tu affrontes Alice Martin.',
+    )
+    expect(qualificationNotificationText(changed, 'alice')).toBe(
+      'Ton adversaire au round 1 de « Fléchettes de décembre » a changé : tu affrontes Sim.',
+    )
+  })
+
+  it('devenu exempté ; match supprimé ; autre type', () => {
+    expect(opponentChangedNotificationText({ ...changed, match: { ...match, status: 'bye', away: null } }, 'sim')).toBe(
+      'Tu es maintenant exempté au round 1 de « Fléchettes de décembre » (échange par l’admin).',
+    )
+    expect(opponentChangedNotificationText({ ...changed, match: null }, 'sim')).toBe(
+      'Ton match du round 1 a changé : l’admin a échangé des joueurs.',
+    )
+    expect(opponentChangedNotificationText(base, 'sim')).toBeNull()
   })
 })

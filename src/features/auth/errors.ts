@@ -57,6 +57,8 @@ const MESSAGES_BY_DB_ERROR: Record<string, string> = {
   NOT_A_BYE: 'Ce match n’est pas une exemption de qualification.',
   BYE_SWAP_NOT_ALLOWED:
     'Exemption impossible à donner à ce joueur : il doit avoir le même bilan, un match du même round pas encore joué, et l’exempté actuel ne doit pas avoir joué depuis.',
+  PLAYER_SWAP_NOT_ALLOWED:
+    'Échange impossible : les deux joueurs doivent avoir un match du round 1 pas encore joué (ou être l’exempté), sans s’affronter entre eux, et la phase finale ne doit pas être générée.',
   LATE_ENTRY_CLOSED:
     'Ajout impossible : seulement dans le format à qualification, tant qu’un match du round 1 reste à jouer.',
   LATE_ENTRY_COUNT: 'Choisis au moins un joueur, chacun une seule fois.',

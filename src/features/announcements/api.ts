@@ -55,10 +55,10 @@ export async function deleteAnnouncement(id: string): Promise<void> {
 
 export type AppNotification = {
   id: string
-  kind: 'announcement' | 'ranked_match' | 'bye_cancelled'
+  kind: 'announcement' | 'ranked_match' | 'bye_cancelled' | 'opponent_changed'
   announcement_id: string | null
   ranked_match_id: string | null
-  /** Exemption retirée (ajout d'un joueur pendant la qualification) : le match à jouer. */
+  /** Exemption retirée ou adversaire changé (qualification) : le match concerné. */
   match_id: string | null
   created_at: string
   read_at: string | null
@@ -75,13 +75,14 @@ export type AppNotification = {
   } | null
   match: {
     tournament_id: string
+    status: string
     tournament: { name: string } | null
     home: { full_name: string; profile_id: string | null } | null
     away: { full_name: string; profile_id: string | null } | null
   } | null
 }
 
-/** Notifications de la session (annonces en ligne, matchs classés, exemptions retirées), les plus récentes d'abord. */
+/** Notifications de la session (annonces en ligne, matchs classés, qualification), les plus récentes d'abord. */
 export async function listMyNotifications(): Promise<AppNotification[]> {
   const rows = check(
     await db()
@@ -93,7 +94,7 @@ export async function listMyNotifications(): Promise<AppNotification[]> {
           'ranked_match:ranked_matches(discipline, ' +
           'home:players!ranked_matches_home_player_id_fkey(full_name, profile_id), ' +
           'away:players!ranked_matches_away_player_id_fkey(full_name, profile_id)), ' +
-          'match:matches(tournament_id, tournament:tournaments(name), ' +
+          'match:matches(tournament_id, status, tournament:tournaments(name), ' +
           'home:players!matches_home_player_id_fkey(full_name, profile_id), ' +
           'away:players!matches_away_player_id_fkey(full_name, profile_id))',
       )
@@ -140,4 +141,20 @@ export function byeCancelledNotificationText(n: AppNotification, myProfileId: st
   const opponent = match.home?.profile_id === myProfileId ? match.away : match.home
   const where = match.tournament ? ` de « ${match.tournament.name} »` : ''
   return `Tu n’es plus exempté au round 1${where} : tu affrontes ${opponent?.full_name ?? 'un nouveau joueur'}.`
+}
+
+/** Texte d'une notification d'adversaire changé au round 1 (échange par l'admin), null si autre type. */
+export function opponentChangedNotificationText(n: AppNotification, myProfileId: string | null): string | null {
+  if (n.kind !== 'opponent_changed') return null
+  const match = n.match
+  if (!match) return 'Ton match du round 1 a changé : l’admin a échangé des joueurs.'
+  const where = match.tournament ? ` de « ${match.tournament.name} »` : ''
+  if (match.status === 'bye') return `Tu es maintenant exempté au round 1${where} (échange par l’admin).`
+  const opponent = match.home?.profile_id === myProfileId ? match.away : match.home
+  return `Ton adversaire au round 1${where} a changé : tu affrontes ${opponent?.full_name ?? 'un autre joueur'}.`
+}
+
+/** Texte d'une notification de qualification (exemption retirée, adversaire changé), null si autre type. */
+export function qualificationNotificationText(n: AppNotification, myProfileId: string | null): string | null {
+  return byeCancelledNotificationText(n, myProfileId) ?? opponentChangedNotificationText(n, myProfileId)
 }
