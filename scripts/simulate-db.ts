@@ -55,6 +55,9 @@ const stats = {
   qualificationByes: 0,
   qualificationRoundsByAdmin: 0,
   qualificationByeSwaps: 0,
+  qualificationLateEntries: 0,
+  qualificationLatePlayers: 0,
+  qualificationLateByesCancelled: 0,
   groupStages: 0,
   groupsPlayed: 0,
   groupsByCounter: 0,
@@ -465,6 +468,9 @@ async function playTournament(index: number) {
   await as(ADMIN, `select public.admin_launch_tournament($1, $2::jsonb)`, [tournamentId, JSON.stringify(draw.plan)])
   const label = `tournoi ${index} (${discipline}, ${playerCount} joueurs, ${format}${poolCount ? ` ${poolCount}×${qualifiers}` : ''}${withQualification ? ` ${qWins}V/${qLosses}D ${qPairing} ${qStage}${qStage === 'groups' ? ` ${qGroupSize}/${qGroupQualifiers}` : ''}` : ''}${config.thirdPlace ? ', 3e place' : ''}${config.consolation ? ', consolante' : ''})`
 
+  // Inscrits : augmente avec les ajouts pendant la qualification (doc 09).
+  let entryCount = playerCount
+  let lateEntries = 0
   let finalPhaseDone = format === 'knockout'
   let finalResetDone = false
   for (let guard = 0; guard < 2000; guard++) {
@@ -488,14 +494,14 @@ async function playTournament(index: number) {
         count('qualificationRoundsByAdmin')
         continue
       }
-      if (standings.qualified.length !== expectedQualifierCount(playerCount, qWins, qLosses) && process.env.SIMULATION_DEBUG) {
+      if (standings.qualified.length !== expectedQualifierCount(entryCount, qWins, qLosses) && process.env.SIMULATION_DEBUG) {
         console.log(await su(`select r.round_number, m.position, m.status, m.home_player_id, m.away_player_id, m.winner_player_id
           from public.matches m join public.tournament_rounds r on r.id = m.round_id where m.tournament_id = $1 order by 1, 2`, [tournamentId]))
         console.log(debugLog.join('\n'))
       }
       assert(
-        standings.qualified.length === expectedQualifierCount(playerCount, qWins, qLosses),
-        `${label} : ${standings.qualified.length} qualifiés (attendu ${expectedQualifierCount(playerCount, qWins, qLosses)})`,
+        standings.qualified.length === expectedQualifierCount(entryCount, qWins, qLosses),
+        `${label} : ${standings.qualified.length} qualifiés (attendu ${expectedQualifierCount(entryCount, qWins, qLosses)})`,
       )
       const qualificationMatch = bundle.matches.find((m) => roundOf.get(m.round_id)?.bracket === 'qualification' && m.status === 'played')
       if (standings.qualified.length < 2) {
@@ -532,6 +538,87 @@ async function playTournament(index: number) {
       }
       finalPhaseDone = true
       continue
+    }
+
+    // Qualification : parfois, l'admin ajoute des joueurs pendant le round 1 (doc 09). Le 1er affronte
+    // l'exempté s'il y en a un, les autres s'affrontent ; un mauvais nombre de joueurs est refusé.
+    if (withQualification && !finalPhaseDone && lateEntries < 2 && chance(0.06)) {
+      const [round1] = await su<{ open: boolean; bye_player: string | null; bye_id: string | null }>(
+        `select exists (select 1 from public.matches m where m.round_id = r.id and m.status = 'pending') as open,
+                (select m.home_player_id from public.matches m where m.round_id = r.id and m.status = 'bye' limit 1) as bye_player,
+                (select m.id from public.matches m where m.round_id = r.id and m.status = 'bye' limit 1) as bye_id
+         from public.tournament_rounds r where r.tournament_id = $1 and r.bracket = 'qualification' and r.round_number = 1`,
+        [tournamentId],
+      )
+      const hasBye = Boolean(round1.bye_player)
+      const wrongCount = chance(0.2)
+      const howMany = hasBye ? (wrongCount ? 2 : pick([1, 1, 3])) : wrongCount ? 1 : pick([2, 2, 4])
+      const fresh: string[] = []
+      for (let i = 0; i < howMany; i++) {
+        const [row] = await as<{ id: string }>(ADMIN, `insert into public.players (full_name) values ($1) returning id`, [
+          `Ajout ${index}-${guard}-${i}`,
+        ])
+        fresh.push(row.id)
+      }
+      const call = as<{ admin_add_qualification_players: number }>(
+        ADMIN,
+        `select public.admin_add_qualification_players($1, $2::uuid[])`,
+        [tournamentId, fresh],
+      )
+      if (!round1.open) {
+        // Round 1 terminé : ajout fermé (vérifié une fois par tournoi).
+        await expectRefusal(call, 'LATE_ENTRY_CLOSED', label)
+        lateEntries = 2
+        continue
+      } else if (wrongCount) {
+        await expectRefusal(call, 'LATE_ENTRY_ODD', label)
+        continue
+      } else {
+        const byePlayedSince = hasBye
+          ? (
+              await su(
+                `select 1 from public.matches m join public.tournament_rounds r on r.id = m.round_id
+                 where m.tournament_id = $1 and r.bracket = 'qualification' and r.round_number > 1
+                   and $2 in (m.home_player_id, m.away_player_id) and m.status in ('played', 'walkover')`,
+                [tournamentId, round1.bye_player],
+              )
+            ).length > 0
+          : false
+        if (byePlayedSince) {
+          await expectRefusal(call, 'LATE_ENTRY_BYE_PLAYED', label)
+          continue
+        }
+        const [{ admin_add_qualification_players: created }] = await call
+        assert(created === Math.ceil(howMany / 2), `${label} : ajout tardif, ${created} matchs créés pour ${howMany} joueurs`)
+        entryCount += howMany
+        lateEntries++
+        count('qualificationLateEntries')
+        stats.qualificationLatePlayers += howMany
+        const r1 = await su<{ status: string; home_player_id: string; away_player_id: string | null }>(
+          `select m.status, m.home_player_id, m.away_player_id from public.matches m
+           join public.tournament_rounds r on r.id = m.round_id
+           where m.tournament_id = $1 and r.bracket = 'qualification' and r.round_number = 1`,
+          [tournamentId],
+        )
+        assert(!r1.some((m) => m.status === 'bye'), `${label} : un exempt reste au round 1 après l'ajout`)
+        for (const id of fresh) {
+          assert(
+            r1.some((m) => m.status === 'pending' && [m.home_player_id, m.away_player_id].includes(id)),
+            `${label} : joueur ajouté sans match au round 1`,
+          )
+        }
+        if (hasBye) {
+          const [converted] = await su<Match>(`select * from public.matches where id = $1`, [round1.bye_id])
+          assert(
+            converted.status === 'pending' &&
+              [converted.home_player_id, converted.away_player_id].includes(round1.bye_player) &&
+              fresh.some((id) => [converted.home_player_id, converted.away_player_id].includes(id)),
+            `${label} : exempt mal transformé en match`,
+          )
+          count('qualificationLateByesCancelled')
+        }
+        continue
+      }
     }
 
     // Qualification : parfois, l'admin donne l'exemption à un autre joueur de même bilan.
@@ -971,7 +1058,7 @@ async function playTournament(index: number) {
     format === 'knockout'
       ? playerCount
       : withQualification
-        ? (expectedInBracket ?? expectedQualifierCount(playerCount, qWins, qLosses))
+        ? (expectedInBracket ?? expectedQualifierCount(entryCount, qWins, qLosses))
         : (poolCount as number) * (qualifiers as number)
   assert(mainPlayers.size === expected, `${label} : ${mainPlayers.size} joueurs au 1er tour du tableau principal (attendu ${expected})`)
   // Classements de poule : chaque match de poule joué compte pour au moins un joueur classé ;

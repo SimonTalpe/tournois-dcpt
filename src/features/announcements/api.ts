@@ -55,9 +55,11 @@ export async function deleteAnnouncement(id: string): Promise<void> {
 
 export type AppNotification = {
   id: string
-  kind: 'announcement' | 'ranked_match'
+  kind: 'announcement' | 'ranked_match' | 'bye_cancelled'
   announcement_id: string | null
   ranked_match_id: string | null
+  /** Exemption retirée (ajout d'un joueur pendant la qualification) : le match à jouer. */
+  match_id: string | null
   created_at: string
   read_at: string | null
   /** Match classé : écart d'Elo et résultat du destinataire, auteur de la saisie. */
@@ -71,20 +73,29 @@ export type AppNotification = {
     home: { full_name: string; profile_id: string | null } | null
     away: { full_name: string; profile_id: string | null } | null
   } | null
+  match: {
+    tournament_id: string
+    tournament: { name: string } | null
+    home: { full_name: string; profile_id: string | null } | null
+    away: { full_name: string; profile_id: string | null } | null
+  } | null
 }
 
-/** Notifications de la session (annonces en ligne, matchs classés), les plus récentes d'abord. */
+/** Notifications de la session (annonces en ligne, matchs classés, exemptions retirées), les plus récentes d'abord. */
 export async function listMyNotifications(): Promise<AppNotification[]> {
   const rows = check(
     await db()
       .from('notifications')
       .select(
-        'id, kind, announcement_id, ranked_match_id, created_at, read_at, elo_delta, recipient_won, actor_id, ' +
+        'id, kind, announcement_id, ranked_match_id, match_id, created_at, read_at, elo_delta, recipient_won, actor_id, ' +
           'actor:profiles!notifications_actor_id_fkey(full_name), ' +
           'announcement:announcements(title, published_at), ' +
           'ranked_match:ranked_matches(discipline, ' +
           'home:players!ranked_matches_home_player_id_fkey(full_name, profile_id), ' +
-          'away:players!ranked_matches_away_player_id_fkey(full_name, profile_id))',
+          'away:players!ranked_matches_away_player_id_fkey(full_name, profile_id)), ' +
+          'match:matches(tournament_id, tournament:tournaments(name), ' +
+          'home:players!matches_home_player_id_fkey(full_name, profile_id), ' +
+          'away:players!matches_away_player_id_fkey(full_name, profile_id))',
       )
       .order('created_at', { ascending: false })
       .limit(50),
@@ -119,4 +130,14 @@ export function rankedNotificationText(n: AppNotification, myProfileId: string |
     return `${actor} a enregistré ${n.recipient_won ? 'sa défaite' : 'sa victoire'} contre toi${delta}`
   }
   return `${actor} a enregistré ta ${result} contre ${opponent?.full_name ?? 'ton adversaire'}${delta}`
+}
+
+/** Texte d'une notification d'exemption retirée, pour son destinataire (null si autre type). */
+export function byeCancelledNotificationText(n: AppNotification, myProfileId: string | null): string | null {
+  if (n.kind !== 'bye_cancelled') return null
+  const match = n.match
+  if (!match) return 'Tu n’es plus exempté au round 1 : un nouveau joueur a été ajouté.'
+  const opponent = match.home?.profile_id === myProfileId ? match.away : match.home
+  const where = match.tournament ? ` de « ${match.tournament.name} »` : ''
+  return `Tu n’es plus exempté au round 1${where} : tu affrontes ${opponent?.full_name ?? 'un nouveau joueur'}.`
 }

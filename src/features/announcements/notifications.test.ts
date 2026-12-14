@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { rankedNotificationText, type AppNotification } from './api.ts'
+import { byeCancelledNotificationText, rankedNotificationText, type AppNotification } from './api.ts'
 
 const base: AppNotification = {
   id: 'n1',
   kind: 'ranked_match',
   announcement_id: null,
   ranked_match_id: 'r1',
+  match_id: null,
+  match: null,
   created_at: '2026-11-24T10:00:00Z',
   read_at: null,
   elo_delta: -12,
@@ -36,5 +38,34 @@ describe('notification de match classé', () => {
 
   it('annonce : pas de texte de match classé', () => {
     expect(rankedNotificationText({ ...base, kind: 'announcement', ranked_match: null }, 'sim')).toBeNull()
+  })
+})
+
+describe('notification d’exemption retirée', () => {
+  const bye: AppNotification = {
+    ...base,
+    kind: 'bye_cancelled',
+    ranked_match_id: null,
+    ranked_match: null,
+    match_id: 'm1',
+    match: {
+      tournament_id: 't1',
+      tournament: { name: 'Mini-pong de décembre' },
+      home: { full_name: 'Nouveau joueur', profile_id: null },
+      away: { full_name: 'Sim', profile_id: 'sim' },
+    },
+  }
+
+  it('nomme le tournoi et le nouvel adversaire', () => {
+    expect(byeCancelledNotificationText(bye, 'sim')).toBe(
+      'Tu n’es plus exempté au round 1 de « Mini-pong de décembre » : tu affrontes Nouveau joueur.',
+    )
+  })
+
+  it('match supprimé depuis : texte générique ; autre type : rien', () => {
+    expect(byeCancelledNotificationText({ ...bye, match: null }, 'sim')).toBe(
+      'Tu n’es plus exempté au round 1 : un nouveau joueur a été ajouté.',
+    )
+    expect(byeCancelledNotificationText(base, 'sim')).toBeNull()
   })
 })

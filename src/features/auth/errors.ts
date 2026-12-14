@@ -57,7 +57,15 @@ const MESSAGES_BY_DB_ERROR: Record<string, string> = {
   NOT_A_BYE: 'Ce match n’est pas une exemption de qualification.',
   BYE_SWAP_NOT_ALLOWED:
     'Exemption impossible à donner à ce joueur : il doit avoir le même bilan, un match du même round pas encore joué, et l’exempté actuel ne doit pas avoir joué depuis.',
-  INVALID_RANKING: 'Classement incomplet : chaque joueur de la partie doit avoir une place différente.',
+  LATE_ENTRY_CLOSED:
+    'Ajout impossible : seulement dans le format à qualification, tant qu’un match du round 1 reste à jouer.',
+  LATE_ENTRY_COUNT: 'Choisis au moins un joueur, chacun une seule fois.',
+  LATE_ENTRY_ODD:
+    'Nombre de joueurs incorrect : impair s’il y a un exempté au round 1, pair sinon (sinon un nouveau joueur serait exempté).',
+  LATE_ENTRY_PLAYER_INACTIVE: 'Ce compte est désactivé ou supprimé : il ne peut pas être ajouté.',
+  LATE_ENTRY_BYE_PLAYED:
+    'L’exempté du round 1 a déjà joué un match suivant : il ne peut plus affronter un nouveau joueur.',
+  INVALID_RANKING:'Classement incomplet : chaque joueur de la partie doit avoir une place différente.',
   FORFEIT_NOT_LAST: 'Un joueur déclaré forfait est forcément classé derrière les autres joueurs de la partie.',
   GROUP_ALREADY_PLAYED: 'Le classement de cette partie a déjà été enregistré (sur un autre appareil ?).',
   QUALIFICATION_LOOP: 'Erreur inattendue dans la création des matchs de qualification. Préviens l’administrateur.',

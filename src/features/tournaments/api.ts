@@ -413,6 +413,16 @@ export async function swapQualificationBye(byeMatchId: string, playerId: string)
   check(await db().rpc('admin_swap_qualification_bye', { p_match_id: byeMatchId, p_player_id: playerId }))
 }
 
+/**
+ * Ajoute des joueurs pendant le round 1 de la qualification (doc 09) : le 1er affronte l'exempté
+ * s'il y en a un, les autres s'affrontent entre eux. Renvoie le nombre de matchs créés.
+ */
+export async function addQualificationPlayers(tournamentId: string, playerIds: string[]): Promise<number> {
+  return check(
+    await db().rpc('admin_add_qualification_players', { p_tournament_id: tournamentId, p_player_ids: playerIds }),
+  ) as number
+}
+
 export async function resetFinalPhase(tournamentId: string): Promise<void> {
   check(await db().rpc('admin_reset_final_phase', { p_tournament_id: tournamentId }))
 }
