@@ -1,0 +1,37 @@
+name: Sauvegarde de la base
+
+# Déclenché par un push sur une branche backup/** (jamais fusionnée dans main).
+# Exporte le schéma et les données du schéma public (tournois, tableaux, matchs…)
+# et les publie comme artefact du workflow (conservé 90 jours).
+
+on:
+  push:
+    branches: ['backup/**']
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: fvhplztdwezndiziwhiu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Liaison au projet
+        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+      - name: Export
+        run: |
+          mkdir -p backup
+          supabase db dump --linked --password "$SUPABASE_DB_PASSWORD" --schema public -f backup/schema.sql
+          supabase db dump --linked --password "$SUPABASE_DB_PASSWORD" --schema public --data-only -f backup/data.sql
+          supabase migration list --linked --password "$SUPABASE_DB_PASSWORD" > backup/migrations.txt 2>&1 || true
+          ls -la backup
+          grep -c '^INSERT' backup/data.sql || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-base-${{ github.run_id }}
+          path: backup/
+          retention-days: 90
