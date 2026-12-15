@@ -69,6 +69,13 @@ describe('notification d’exemption retirée', () => {
     )
   })
 
+  it('repêchage tiré d’avance : exemption du repêchage retirée, adversaire encore inconnu', () => {
+    const match = { ...bye.match!, round: { round_number: 2 }, home: null }
+    expect(byeCancelledNotificationText({ ...bye, match }, 'sim')).toBe(
+      'Tu n’es plus exempté au repêchage de « Mini-pong de décembre » : tu affrontes le perdant d’un nouveau match du round 1.',
+    )
+  })
+
   it('match supprimé depuis : texte générique ; autre type : rien', () => {
     expect(byeCancelledNotificationText({ ...bye, match: null }, 'sim')).toBe(
       'Tu n’es plus exempté au round 1 : un nouveau joueur a été ajouté.',

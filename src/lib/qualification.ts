@@ -97,6 +97,15 @@ export function computeQualification(input: {
       for (const id of [m.home, m.away]) if (id) busy.add(id)
       continue
     }
+    // Forfait d'un joueur dont l'adversaire n'est pas encore arrivé (repêchage tiré d'avance) : défaite sans points.
+    if (m.status === 'walkover' && (!m.home || !m.away)) {
+      const row = rows.get((m.home ?? m.away) as string)
+      if (row && m.winner !== row.playerId) {
+        row.played++
+        row.losses++
+      }
+      continue
+    }
     if ((m.status !== 'played' && m.status !== 'walkover') || !m.home || !m.away) continue
     const [homeFor, awayFor] =
       m.status === 'played'

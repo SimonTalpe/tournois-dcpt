@@ -7,6 +7,7 @@ import {
   computeDraw,
   createNextQualificationRound,
   deleteTournament,
+  drawQualificationRepechage,
   drawConfigOf,
   forfeitPlayer,
   generateFinalPhase,
@@ -34,6 +35,7 @@ import {
 } from './qualification.ts'
 import { computeFinalPhase } from './standings.ts'
 import { swappablePlayers, swapPreview } from '../../lib/playerSwap.ts'
+import { repechageDrawState } from '../../lib/repechage.ts'
 import { lateEntryAlerts, lateEntryCountProblem, stageOutlook, type TournamentShape } from '../../lib/lateEntry.ts'
 import { TournamentForm } from './TournamentForm.tsx'
 import { NEXT_STAGE_LABELS, PAIRING_LABELS, type Round, type TournamentBundle, type TournamentStatus } from './types.ts'
@@ -156,6 +158,44 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
     .filter((b) => b.candidates.length > 0)
   const [byeChoice, setByeChoice] = useState<Record<string, string>>({})
 
+  // Repêchage tiré pendant le round 1 (demande du 15/12/2026) : 1 victoire / 2 défaites, hors « au fil de l'eau ».
+  const repechage =
+    hasQualification && isRunning && !finalPhaseExists
+      ? repechageDrawState({
+          wins: tournament.qualification_wins,
+          losses: tournament.qualification_losses,
+          pairing: tournament.qualification_pairing,
+          matches: qMatches.map((m) => ({
+            round: roundNumberOf.get(m.round_id) ?? 0,
+            status: m.status,
+            loserNextMatchId: m.loser_next_match_id,
+          })),
+        })
+      : ({ kind: 'hidden' } as const)
+  // Case exempte du repêchage tiré, déjà attribuée : un ajout de joueurs au round 1 la transforme en match.
+  const repechageByeHolder =
+    repechage.kind === 'drawn'
+      ? (qMatches.find((m) => (roundNumberOf.get(m.round_id) ?? 0) === 2 && m.status === 'bye')?.home_player_id ?? null)
+      : null
+
+  function confirmRepechage() {
+    if (repechage.kind !== 'available') return
+    const pending = repechage.matches - (repechage.bye ? 1 : 0)
+    const lines = [
+      `${pending} match${pending > 1 ? 's' : ''} de repêchage${repechage.bye ? ' et une case exempte (le perdant qui y arrive est qualifié d’office)' : ''}.`,
+      'Chaque match du round 1 reçoit une case « perdant de ce match », tirée au sort.',
+      repechage.losersKnown > 0
+        ? `${repechage.losersKnown} perdant${repechage.losersKnown > 1 ? 's' : ''} déjà connu${repechage.losersKnown > 1 ? 's' : ''} placé${repechage.losersKnown > 1 ? 's' : ''} tout de suite.`
+        : null,
+      'Le tirage est définitif (refaire le tirage du tournoi le remet à zéro).',
+    ].filter(Boolean)
+    if (!window.confirm(`Tirer le repêchage maintenant ?\n\n• ${lines.join('\n• ')}`)) return
+    void run(async () => {
+      const count = await drawQualificationRepechage(tournament.id)
+      setMessage(`Repêchage tiré : ${count} match${count > 1 ? 's' : ''} (exempt compris), visibles dans l’onglet « Qualification ».`)
+    })
+  }
+
   // Ajout de joueurs pendant le round 1 (doc 09) : tant qu'un match du round 1 reste à jouer.
   const [lateAdds, setLateAdds] = useState<{ id: string; label: string }[]>([])
   const round1 = qRounds.find((r) => r.round_number === 1)
@@ -215,8 +255,16 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
     const pairing = round1Bye
       ? `${lateAdds.length === 1 ? names : 'Le 1er tiré au sort'} affrontera ${name(round1Bye.home_player_id as string)}, qui n’est plus exempté (il sera notifié)${lateAdds.length > 1 ? ' ; les autres s’affronteront entre eux' : ''}.`
       : 'Les joueurs ajoutés s’affronteront entre eux (tirage au sort).'
+    const repechageNote =
+      repechage.kind === 'drawn'
+        ? `\n\nRepêchage déjà tiré : les nouveaux matchs y reçoivent leur case${
+            repechageByeHolder
+              ? ` ; ${name(repechageByeHolder)} perd son exemption au repêchage (il sera notifié)`
+              : ''
+          }.`
+        : ''
     const warnings = lateAlerts.map((a) => `${a.level === 'info' ? '' : 'Attention : '}${a.text}`).join('\n• ')
-    if (!window.confirm(`Ajouter ${names} au round 1 ?\n\n${pairing}\n\n• ${warnings}`)) return
+    if (!window.confirm(`Ajouter ${names} au round 1 ?\n\n${pairing}${repechageNote}\n\n• ${warnings}`)) return
     void run(async () => {
       const created = await addQualificationPlayers(
         tournament.id,
@@ -409,7 +457,7 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
             qualifier, {tournament.qualification_losses} défaite{(tournament.qualification_losses ?? 1) > 1 ? 's' : ''}{' '}
             pour être éliminé. Création des matchs : {PAIRING_LABELS[tournament.qualification_pairing ?? 'continuous'].toLowerCase()}.
           </p>
-          {tournament.qualification_pairing === 'manual' && (
+          {tournament.qualification_pairing === 'manual' && repechage.kind !== 'drawn' && (
             <PrimaryButton
               type="button"
               busy={busy}
@@ -422,6 +470,34 @@ export function TournamentAdmin({ bundle, reload, onDeleted }: Props) {
             >
               Créer le round suivant
             </PrimaryButton>
+          )}
+          {repechage.kind === 'available' && (
+            <div className="space-y-3 border-t border-black pt-3">
+              <h3 className="text-[15px] font-semibold">Tirer le repêchage maintenant</h3>
+              <p className="text-sm text-muted">
+                Sans attendre la fin du round 1 : chaque match du round 1 reçoit une case « perdant de ce match » au
+                repêchage, tirée au sort (pas de revanche possible). Les joueurs savent tout de suite qui ils
+                affronteront s’ils perdent, et les horaires du repêchage peuvent être fixés d’avance.
+              </p>
+              <p className="text-sm">
+                {repechage.matches - (repechage.bye ? 1 : 0)} match
+                {repechage.matches - (repechage.bye ? 1 : 0) > 1 ? 's' : ''} de repêchage
+                {repechage.bye ? ' + une case exempte' : ''}
+                {repechage.losersKnown > 0
+                  ? ` ; ${repechage.losersKnown} perdant${repechage.losersKnown > 1 ? 's' : ''} déjà connu${repechage.losersKnown > 1 ? 's' : ''}`
+                  : ''}
+                .
+              </p>
+              <PrimaryButton type="button" busy={busy} onClick={confirmRepechage}>
+                Tirer le repêchage
+              </PrimaryButton>
+            </div>
+          )}
+          {repechage.kind === 'drawn' && (
+            <p className="text-sm text-muted">
+              Repêchage tiré : les perdants du round 1 arrivent dans leurs cases au fil des résultats (onglet
+              « Qualification »).
+            </p>
           )}
           {swappableByes.length > 0 && (
             <div className="space-y-3">

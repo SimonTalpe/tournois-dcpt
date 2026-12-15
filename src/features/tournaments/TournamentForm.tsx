@@ -255,6 +255,8 @@ export function TournamentForm({ initial, structureLocked = false, submitLabel, 
           <p className="text-xs text-muted">
             Au fil de l’eau : un match se crée dès que deux joueurs de même bilan sont libres. À la fin de chaque round :
             quand tous les matchs du round sont joués. Par l’admin : bouton « Créer le round suivant » dans Gestion.
+            Avec 1 victoire / 2 défaites, hors fil de l’eau, le repêchage peut aussi être tiré pendant le round 1
+            (Gestion).
             Adversaire tiré au sort, sans revanche si possible ; nombre impair : un exempt tiré au sort.
           </p>
           <Choice<QualificationNextStage>

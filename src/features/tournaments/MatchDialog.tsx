@@ -7,7 +7,7 @@ import { MatchLegsDetail } from '../darts/MatchLegsDetail.tsx'
 import { canSchedule } from '../../lib/schedule.ts'
 import { checkMiniPongSets, maxSets, parseSetRows, resultRights, setsWon, type Side } from '../../lib/scores.ts'
 import { cancelMatch, clearResult, reopenMatch, setWalkover, submitResult, swapHomeAway } from './api.ts'
-import { numberMatches } from './display.ts'
+import { matchPlayersDescriber, numberMatches, placeholderLabel, slotSources } from './display.ts'
 import { ScheduleSection } from './ScheduleSection.tsx'
 import { gameFormatLabel, type Match, type TournamentBundle } from './types.ts'
 
@@ -36,6 +36,13 @@ export function MatchDialog({ bundle, match, viewer, onClose, onSaved }: Props) 
   const existingSets = sets.get(match.id) ?? []
   const name = (id: string | null) => (id ? (players.get(id)?.full_name ?? 'Joueur inconnu') : 'À déterminer')
   const sideId = (side: Side) => (side === 'home' ? match.home_player_id : match.away_player_id)
+  // Place encore vide : d'où vient le joueur attendu (« Perdant M3 », « Perdant de Léa – Tom » au repêchage).
+  const waiting = useMemo(() => {
+    const sources = slotSources(matches, bundle.groups)
+    const numbers = numberMatches(rounds, matches)
+    const describe = matchPlayersDescriber(matches, (id) => players.get(id)?.full_name ?? 'Joueur inconnu')
+    return (side: Side) => placeholderLabel(sources.get(`${match.id}:${side}`), numbers, describe)
+  }, [matches, bundle.groups, rounds, players, match.id])
 
   // Résultats de poule ou de qualification figés une fois la phase finale générée.
   const matchRound = rounds.find((r) => r.id === match.round_id)
@@ -202,7 +209,7 @@ export function MatchDialog({ bundle, match, viewer, onClose, onSaved }: Props) 
                 } ${id && id === viewer.playerId ? 'ring-2 ring-ball' : ''}`}
               >
                 <span className="truncate">
-                  {name(id)}
+                  {id ? name(id) : waiting(side)}
                   {side === 'home' && <span className="ml-2 text-[10px] font-normal text-muted">dom.</span>}
                 </span>
                 {played && (

@@ -67,6 +67,12 @@ const MESSAGES_BY_DB_ERROR: Record<string, string> = {
   LATE_ENTRY_PLAYER_INACTIVE: 'Ce compte est désactivé ou supprimé : il ne peut pas être ajouté.',
   LATE_ENTRY_BYE_PLAYED:
     'L’exempté du round 1 a déjà joué un match suivant : il ne peut plus affronter un nouveau joueur.',
+  REPECHAGE_DRAW_NOT_ALLOWED:
+    'Tirage du repêchage impossible : seulement avec 1 victoire pour se qualifier et 2 défaites pour être éliminé, et une création des matchs « à la fin de chaque round » ou « par l’admin ».',
+  REPECHAGE_ALREADY_DRAWN: 'Le repêchage est déjà tiré.',
+  REPECHAGE_ALREADY_STARTED: 'Le repêchage a déjà des matchs : il n’y a plus rien à tirer d’avance.',
+  REPECHAGE_DRAWN:
+    'Le repêchage est déjà tiré : ses matchs se remplissent avec les perdants du round 1, il n’y a pas de round à créer.',
   INVALID_RANKING:'Classement incomplet : chaque joueur de la partie doit avoir une place différente.',
   FORFEIT_NOT_LAST: 'Un joueur déclaré forfait est forcément classé derrière les autres joueurs de la partie.',
   GROUP_ALREADY_PLAYED: 'Le classement de cette partie a déjà été enregistré (sur un autre appareil ?).',

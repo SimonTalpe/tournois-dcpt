@@ -46,13 +46,34 @@ export function slotSources(matches: readonly Match[], groups: readonly MatchGro
   return sources
 }
 
-/** Texte d'attente pour une place encore vide : « Vainqueur M3 », « Perdant M12 ». */
-export function placeholderLabel(source: SlotSource | undefined, numbers: Map<string, number>): string {
+/**
+ * Texte d'attente pour une place encore vide : « Vainqueur M3 », « Perdant M12 ».
+ * Match non numéroté (qualification) : describeMatch le désigne par ses joueurs (« Perdant de Léa – Tom »).
+ */
+export function placeholderLabel(
+  source: SlotSource | undefined,
+  numbers: Map<string, number>,
+  describeMatch?: (matchId: string) => string | null,
+): string {
   if (!source) return 'À déterminer'
   if (source.kind === 'group') return `${source.rank === 1 ? '1er' : `${source.rank}e`} partie ${source.label}`
   const n = numbers.get(source.matchId)
+  const players = n ? null : (describeMatch?.(source.matchId) ?? null)
+  if (players) return `${source.kind === 'winner' ? 'Vainqueur' : 'Perdant'} de ${players}`
   const ref = n ? `M${n}` : 'match précédent'
   return source.kind === 'winner' ? `Vainqueur ${ref}` : `Perdant ${ref}`
+}
+
+/** Désigne un match par ses deux joueurs (« Léa – Tom »), pour les textes d'attente hors tableau. */
+export function matchPlayersDescriber(
+  matches: readonly Pick<Match, 'id' | 'home_player_id' | 'away_player_id'>[],
+  nameOf: (playerId: string) => string,
+): (matchId: string) => string | null {
+  const byId = new Map(matches.map((m) => [m.id, m]))
+  return (matchId) => {
+    const m = byId.get(matchId)
+    return m?.home_player_id && m.away_player_id ? `${nameOf(m.home_player_id)} – ${nameOf(m.away_player_id)}` : null
+  }
 }
 
 /**

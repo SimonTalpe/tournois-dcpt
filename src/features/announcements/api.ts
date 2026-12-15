@@ -76,6 +76,8 @@ export type AppNotification = {
   match: {
     tournament_id: string
     status: string
+    /** Round de qualification du match (2 = repêchage). */
+    round?: { round_number: number } | null
     tournament: { name: string } | null
     home: { full_name: string; profile_id: string | null } | null
     away: { full_name: string; profile_id: string | null } | null
@@ -94,7 +96,7 @@ export async function listMyNotifications(): Promise<AppNotification[]> {
           'ranked_match:ranked_matches(discipline, ' +
           'home:players!ranked_matches_home_player_id_fkey(full_name, profile_id), ' +
           'away:players!ranked_matches_away_player_id_fkey(full_name, profile_id)), ' +
-          'match:matches(tournament_id, status, tournament:tournaments(name), ' +
+          'match:matches(tournament_id, status, round:tournament_rounds(round_number), tournament:tournaments(name), ' +
           'home:players!matches_home_player_id_fkey(full_name, profile_id), ' +
           'away:players!matches_away_player_id_fkey(full_name, profile_id))',
       )
@@ -140,6 +142,12 @@ export function byeCancelledNotificationText(n: AppNotification, myProfileId: st
   if (!match) return 'Tu n’es plus exempté au round 1 : un nouveau joueur a été ajouté.'
   const opponent = match.home?.profile_id === myProfileId ? match.away : match.home
   const where = match.tournament ? ` de « ${match.tournament.name} »` : ''
+  // Repêchage tiré d'avance : la case exempte devient un match quand un joueur est ajouté au round 1.
+  if ((match.round?.round_number ?? 1) > 1) {
+    return `Tu n’es plus exempté au repêchage${where} : tu affrontes ${
+      opponent?.full_name ?? 'le perdant d’un nouveau match du round 1'
+    }.`
+  }
   return `Tu n’es plus exempté au round 1${where} : tu affrontes ${opponent?.full_name ?? 'un nouveau joueur'}.`
 }
 

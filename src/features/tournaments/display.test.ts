@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { dartLegsScore, numberMatches, winnerFirst, placeholderLabel, slotSources, sortRounds } from './display.ts'
+import {
+  dartLegsScore,
+  matchPlayersDescriber,
+  numberMatches,
+  winnerFirst,
+  placeholderLabel,
+  slotSources,
+  sortRounds,
+} from './display.ts'
 import { gameFormatLabel, type Match, type Round } from './types.ts'
 
 const round = (id: string, bracket: Round['bracket'], round_number: number): Round => ({
@@ -70,6 +78,17 @@ describe('affichage des tableaux', () => {
     expect(placeholderLabel(sources.get('f:away'), numbers)).toBe('Vainqueur M1')
     expect(placeholderLabel(sources.get('k:home'), numbers)).toBe('Perdant M1')
     expect(placeholderLabel(undefined, numbers)).toBe('À déterminer')
+  })
+
+  it('qualification (matchs non numérotés) : perdant désigné par les joueurs du match', () => {
+    const q = [
+      match('q1', 'rq', 1, { home_player_id: 'a', away_player_id: 'b', loser_next_match_id: 'q2', loser_next_slot: 'away' }),
+      match('q2', 'rq2', 1, {}),
+    ]
+    const describe = matchPlayersDescriber(q, (id) => id.toUpperCase())
+    const sources = slotSources(q)
+    expect(placeholderLabel(sources.get('q2:away'), new Map(), describe)).toBe('Perdant de A – B')
+    expect(placeholderLabel(sources.get('q2:away'), new Map())).toBe('Perdant match précédent')
   })
 })
 
