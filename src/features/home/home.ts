@@ -1,6 +1,6 @@
 import { toParisParts } from '../../lib/schedule.ts'
 import { setsWon } from '../../lib/scores.ts'
-import { dartLegsScore, numberMatches, placeholderLabel, slotSources } from '../tournaments/display.ts'
+import { dartLegsScore, matchPlayersDescriber, numberMatches, placeholderLabel, slotSources } from '../tournaments/display.ts'
 import type { Match, Tournament, TournamentBundle } from '../tournaments/types.ts'
 
 /**
@@ -48,6 +48,7 @@ export function myUpcomingMatches(bundles: readonly TournamentBundle[], profileI
     if (!me) continue
     const numbers = numberMatches(bundle.rounds, bundle.matches)
     const sources = slotSources(bundle.matches, bundle.groups)
+    const describe = matchPlayersDescriber(bundle.matches, (id) => bundle.players.get(id)?.full_name ?? 'Joueur inconnu')
     const locations = new Map(bundle.locations.map((l) => [l.id, l.name]))
     for (const match of bundle.matches) {
       if (match.status !== 'pending') continue
@@ -62,7 +63,7 @@ export function myUpcomingMatches(bundles: readonly TournamentBundle[], profileI
         roundLabel: roundLabel(bundle, match, numbers),
         opponent: otherId
           ? (bundle.players.get(otherId)?.full_name ?? 'Joueur inconnu')
-          : placeholderLabel(sources.get(`${match.id}:${otherSide}`), numbers),
+          : placeholderLabel(sources.get(`${match.id}:${otherSide}`), numbers, describe),
         opponentKnown: Boolean(otherId),
         locationName: match.location_id ? (locations.get(match.location_id) ?? null) : null,
       })
@@ -174,12 +175,13 @@ export function daySchedule(
     const me = myPlayerId(bundle, profileId)
     const numbers = numberMatches(bundle.rounds, bundle.matches)
     const sources = slotSources(bundle.matches, bundle.groups)
+    const describe = matchPlayersDescriber(bundle.matches, (id) => bundle.players.get(id)?.full_name ?? 'Joueur inconnu')
     const locations = new Map(bundle.locations.map((l) => [l.id, l.name]))
     const name = (match: Match, side: 'home' | 'away') => {
       const id = side === 'home' ? match.home_player_id : match.away_player_id
       return id
         ? (bundle.players.get(id)?.full_name ?? 'Joueur inconnu')
-        : placeholderLabel(sources.get(`${match.id}:${side}`), numbers)
+        : placeholderLabel(sources.get(`${match.id}:${side}`), numbers, describe)
     }
     for (const match of bundle.matches) {
       if (!match.scheduled_at || match.status === 'bye' || match.status === 'cancelled') continue

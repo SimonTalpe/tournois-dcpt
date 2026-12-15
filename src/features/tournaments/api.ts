@@ -408,6 +408,14 @@ export async function createNextQualificationRound(tournamentId: string): Promis
   return check(await db().rpc('admin_qualification_next_round', { p_tournament_id: tournamentId })) as number
 }
 
+/**
+ * Tire le repêchage pendant le round 1 (1 victoire / 2 défaites, hors « au fil de l'eau ») : chaque match du
+ * round 1 reçoit une case « perdant de ce match ». Renvoie le nombre de matchs du repêchage (exempt compris).
+ */
+export async function drawQualificationRepechage(tournamentId: string): Promise<number> {
+  return check(await db().rpc('admin_draw_qualification_repechage', { p_tournament_id: tournamentId })) as number
+}
+
 /** Donne l'exemption d'un round de qualification à un autre joueur (même bilan, match du round pas encore joué). */
 export async function swapQualificationBye(byeMatchId: string, playerId: string): Promise<void> {
   check(await db().rpc('admin_swap_qualification_bye', { p_match_id: byeMatchId, p_player_id: playerId }))

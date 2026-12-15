@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { formatSchedule } from '../../lib/schedule.ts'
 import { setsWon } from '../../lib/scores.ts'
 import type { QualificationRow } from '../../lib/qualification.ts'
-import { dartLegsScore, winnerFirst } from './display.ts'
+import { dartLegsScore, matchPlayersDescriber, placeholderLabel, slotSources, winnerFirst } from './display.ts'
 import { qualificationMatches, qualificationOutlook, qualificationRounds, qualificationStandings } from './qualification.ts'
 import { gameFormatLabel, type Match, type TournamentBundle } from './types.ts'
 
@@ -50,6 +50,29 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
   const me = highlightPlayerId ? standings.rows.find((r) => r.playerId === highlightPlayerId) : undefined
   const myMatch = me ? matches.find((m) => m.status === 'pending' && [m.home_player_id, m.away_player_id].includes(me.playerId)) : undefined
 
+  // Repêchage tiré d'avance : place encore vide = « Perdant de Léa – Tom ».
+  const sources = slotSources(matches)
+  const describe = matchPlayersDescriber(matches, (id) => name(id))
+  const who = (m: Match, side: 'home' | 'away') => {
+    const id = side === 'home' ? m.home_player_id : m.away_player_id
+    return id ? name(id) : placeholderLabel(sources.get(`${m.id}:${side}`), new Map(), describe)
+  }
+  // « contre Léa » / « contre le perdant de Léa – Tom »
+  const against = (m: Match, side: 'home' | 'away') => {
+    const id = side === 'home' ? m.home_player_id : m.away_player_id
+    const label = who(m, side)
+    return id ? label : `le ${label.charAt(0).toLowerCase()}${label.slice(1)}`
+  }
+  const mySide = (m: Match) => (m.home_player_id === me?.playerId ? 'away' : 'home') as 'home' | 'away'
+  // Match du round 1 encore à jouer, repêchage déjà tiré : où va le joueur s'il perd.
+  const ifLose = (() => {
+    if (!myMatch?.loser_next_match_id) return null
+    const target = matches.find((m) => m.id === myMatch.loser_next_match_id)
+    if (!target) return null
+    if (target.status === 'bye') return 'Si tu perds : exempté au repêchage, donc qualifié quand même.'
+    return `Si tu perds : repêchage contre ${against(target, myMatch.loser_next_slot === 'home' ? 'away' : 'home')}.`
+  })()
+
   const score = (m: Match) => {
     if (m.status === 'walkover') return 'forfait'
     if (m.status !== 'played') return 'contre'
@@ -67,7 +90,11 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
       .filter(Boolean)
       .join(', ')
 
-  const pending = matches.filter((m) => m.status === 'pending')
+  // À jouer : matchs prêts d'abord, puis ceux du repêchage tiré qui attendent encore un perdant.
+  const ready = (m: Match) => Boolean(m.home_player_id && m.away_player_id)
+  const pending = matches
+    .filter((m) => m.status === 'pending')
+    .sort((a, b) => Number(ready(b)) - Number(ready(a)))
   const done = matches.filter((m) => m.status !== 'pending').reverse()
   const qualifiedCount = standings.rows.filter((r) => r.status === 'qualified').length
   const eliminatedCount = standings.rows.filter((r) => r.status === 'eliminated').length
@@ -95,9 +122,10 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
           {myMatch ? (
             <>
               <p className="text-[15px]">
-                Contre {name(myMatch.home_player_id === me.playerId ? myMatch.away_player_id : myMatch.home_player_id)}
+                Contre {against(myMatch, mySide(myMatch))}
                 {where(myMatch) ? `, ${where(myMatch)}` : ', horaire à proposer'}
               </p>
+              {ifLose && <p className="text-[15px]">{ifLose}</p>}
               {onOpenMatch && (
                 <button
                   type="button"
@@ -213,7 +241,9 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
             if (m.status === 'bye') {
               return (
                 <li key={m.id} className="flex min-h-12 items-center justify-between gap-3 border-b border-black px-1 py-2">
-                  <span className={mine ? 'font-bold' : ''}>{name(m.home_player_id)} exempté</span>
+                  <span className={mine ? 'font-bold' : ''}>
+                    {m.home_player_id ? `${name(m.home_player_id)} exempté` : `Exempté : ${against(m, 'home')}`}
+                  </span>
                   <span className="text-[13px] text-muted">{roundName(m)}</span>
                 </li>
               )
@@ -239,8 +269,8 @@ export function QualificationView({ bundle, highlightPlayerId, onOpenMatch }: Pr
                     </span>
                   ) : (
                     <span className="truncate">
-                      <span className={homeWon ? 'font-bold' : ''}>{name(m.home_player_id)}</span> {label}{' '}
-                      <span className={awayWon ? 'font-bold' : ''}>{name(m.away_player_id)}</span>
+                      <span className={homeWon ? 'font-bold' : ''}>{who(m, 'home')}</span> {label}{' '}
+                      <span className={awayWon ? 'font-bold' : ''}>{who(m, 'away')}</span>
                     </span>
                   )}
                   <span className="text-[13px]">{roundName(m)}</span>

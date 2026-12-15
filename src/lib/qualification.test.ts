@@ -139,6 +139,22 @@ describe('classement de la qualification', () => {
     expect(result.rows.find((r) => r.playerId === 'p3')).toMatchObject({ losses: 1, played: 1, status: 'waiting' })
   })
 
+  it('repêchage tiré d’avance : case vide en attente, forfait avant l’arrivée de l’adversaire', () => {
+    const result = computeQualification({
+      ...base,
+      playerIds: players(4),
+      matches: [
+        played('p1', 'p2', 11, 5),
+        played('p3', 'p4', 11, 5),
+        // p2 forfait au repêchage, p4 pas encore arrivé ; case vide d'un autre match : ignorée.
+        { home: 'p2', away: null, status: 'walkover', winner: null, sets: [] },
+        { home: null, away: null, status: 'pending', winner: null, sets: [] },
+      ],
+    })
+    expect(result.rows.find((r) => r.playerId === 'p2')).toMatchObject({ losses: 2, status: 'eliminated' })
+    expect(result.rows.find((r) => r.playerId === 'p4')).toMatchObject({ losses: 1, status: 'waiting' })
+  })
+
   it('fléchettes : manches', () => {
     const result = computeQualification({
       ...base,

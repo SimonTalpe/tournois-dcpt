@@ -61,6 +61,8 @@ const stats = {
   qualificationPlayerSwaps: 0,
   qualificationPlayerSwapsWithBye: 0,
   qualificationPlayerSwapRefusals: 0,
+  qualificationRepechageDraws: 0,
+  qualificationRepechageRefusals: 0,
   groupStages: 0,
   groupsPlayed: 0,
   groupsByCounter: 0,
@@ -353,15 +355,25 @@ async function checkQualification(tournamentId: string, wins: number, losses: nu
   const recordOf = new Map(records.map((r) => [r.player_id, r]))
   assert(records.every((r) => r.wins <= wins && r.losses <= losses && !(r.wins === wins && r.losses === losses)),
     `${label} : bilan de qualification impossible`)
-  const pending = await su<{ home_player_id: string; away_player_id: string; round_number: number }>(
+  const pending = await su<{ home_player_id: string | null; away_player_id: string | null; round_number: number }>(
     `select m.home_player_id, m.away_player_id, r.round_number from public.matches m
      join public.tournament_rounds r on r.id = m.round_id
      where m.tournament_id = $1 and r.bracket = 'qualification' and m.status = 'pending'`,
     [tournamentId],
   )
-  const busy = pending.flatMap((m) => [m.home_player_id, m.away_player_id])
+  const busy = pending.flatMap((m) => [m.home_player_id, m.away_player_id]).filter(Boolean)
   assert(new Set(busy).size === busy.length, `${label} : un joueur a deux matchs de qualification à jouer`)
   for (const m of pending) {
+    // Repêchage tiré d'avance : case pas encore remplie, le joueur déjà arrivé attend (0-1, round 2).
+    if (!m.home_player_id || !m.away_player_id) {
+      const present = m.home_player_id ?? m.away_player_id
+      assert(m.round_number === 2, `${label} : match de qualification incomplet hors repêchage tiré`)
+      if (present) {
+        const r = recordOf.get(present)
+        assert(r && r.wins === 0 && r.losses === 1, `${label} : joueur au repêchage tiré sans bilan 0-1`)
+      }
+      continue
+    }
     const a = recordOf.get(m.home_player_id)
     const b = recordOf.get(m.away_player_id)
     assert(a && b && a.wins === b.wins && a.losses === b.losses, `${label} : match entre joueurs de bilans différents`)
@@ -374,6 +386,24 @@ async function checkQualification(tournamentId: string, wins: number, losses: nu
     [tournamentId],
   )
   stats.qualificationByes = Math.max(stats.qualificationByes, byes[0].n)
+  // Repêchage tiré d'avance : chaque match du round 1 a sa case (une seule par case) et le perdant connu y est.
+  const links = await su<{ status: string; loser: string | null; in_slot: string | null; target: string | null; slot: string | null }>(
+    `select m.status, case when m.winner_player_id = m.home_player_id then m.away_player_id else m.home_player_id end as loser,
+            case m.loser_next_slot when 'home' then t.home_player_id else t.away_player_id end as in_slot,
+            m.loser_next_match_id as target, m.loser_next_slot as slot
+     from public.matches m join public.tournament_rounds r on r.id = m.round_id
+     left join public.matches t on t.id = m.loser_next_match_id
+     where m.tournament_id = $1 and r.bracket = 'qualification' and r.round_number = 1 and m.status <> 'bye'`,
+    [tournamentId],
+  )
+  if (links.some((l) => l.target)) {
+    assert(links.every((l) => l.target), `${label} : repêchage tiré, un match du round 1 sans case`)
+    assert(new Set(links.map((l) => `${l.target}:${l.slot}`)).size === links.length, `${label} : deux matchs pour une même case`)
+    for (const l of links) {
+      const decided = l.status === 'played' || l.status === 'walkover'
+      assert(decided ? l.in_slot === l.loser : l.in_slot === null, `${label} : case du repêchage incohérente avec le round 1`)
+    }
+  }
 }
 
 // ---------------------------------------------------------------- Un tournoi complet
@@ -396,9 +426,11 @@ async function playTournament(index: number) {
         ? 'pools_knockout'
         : 'knockout'
   const withQualification = format === 'qualification_knockout'
-  const qWins = 1 + Math.floor(rng() * 2)
-  const qLosses = 1 + Math.floor(rng() * 3)
-  const qPairing = pick(['continuous', 'end_of_round', 'manual'] as const)
+  // Un quart des tournois à qualification avec les réglages du tirage anticipé du repêchage (1V/2D, hors fil de l'eau).
+  const repechageReady = chance(0.25)
+  const qWins = repechageReady ? 1 : 1 + Math.floor(rng() * 2)
+  const qLosses = repechageReady ? 2 : 1 + Math.floor(rng() * 3)
+  const qPairing = repechageReady ? pick(['end_of_round', 'manual'] as const) : pick(['continuous', 'end_of_round', 'manual'] as const)
   const qStage = big && discipline === 'darts' && chance(0.6) ? 'groups' : pick(['preliminary', 'none', 'groups'] as const)
   const qGroupSize = pick([3, 4])
   const qGroupQualifiers = 1 + Math.floor(rng() * (qGroupSize - 1))
@@ -476,6 +508,8 @@ async function playTournament(index: number) {
   let lateEntries = 0
   let finalPhaseDone = format === 'knockout'
   let finalResetDone = false
+  // Repêchage tiré pendant le round 1 (bouton admin) : tenté au plus une fois, dans 60 % des tournois à qualification.
+  let repechageTried = !withQualification || !chance(0.6)
   for (let guard = 0; guard < 2000; guard++) {
     const bundle = await loadBundle(tournamentId)
     const roundOf = new Map(bundle.rounds.map((r) => [r.id, r]))
@@ -540,6 +574,43 @@ async function playTournament(index: number) {
         await expectRefusal(as(ADMIN, `select public.clear_match_result($1)`, [qualificationMatch.id]), 'FINAL_PHASE_EXISTS', label)
       }
       finalPhaseDone = true
+      continue
+    }
+
+    // Qualification : l'admin tire le repêchage d'avance (1 victoire / 2 défaites, hors « au fil de l'eau »,
+    // tant que le repêchage n'a aucun match) ; chaque match du round 1 reçoit une case « perdant de ».
+    if (!repechageTried && !finalPhaseDone && chance(0.25)) {
+      repechageTried = true
+      const [{ later, real }] = await su<{ later: number; real: number }>(
+        `select count(*) filter (where r.round_number >= 2)::int as later,
+                count(*) filter (where r.round_number = 1 and m.status <> 'bye')::int as real
+         from public.matches m join public.tournament_rounds r on r.id = m.round_id
+         where m.tournament_id = $1 and r.bracket = 'qualification'`,
+        [tournamentId],
+      )
+      const call = as<{ admin_draw_qualification_repechage: number }>(
+        ADMIN,
+        `select public.admin_draw_qualification_repechage($1)`,
+        [tournamentId],
+      )
+      if (qWins !== 1 || qLosses !== 2 || qPairing === 'continuous') {
+        await expectRefusal(call, 'REPECHAGE_DRAW_NOT_ALLOWED', label)
+        count('qualificationRepechageRefusals')
+        continue
+      }
+      if (later > 0) {
+        await expectRefusal(call, 'REPECHAGE_ALREADY_STARTED', label)
+        count('qualificationRepechageRefusals')
+        continue
+      }
+      const [{ admin_draw_qualification_repechage: created }] = await call
+      assert(created === Math.ceil(real / 2), `${label} : repêchage tiré, ${created} matchs pour ${real} perdants à venir`)
+      await expectRefusal(
+        as(ADMIN, `select public.admin_draw_qualification_repechage($1)`, [tournamentId]),
+        'REPECHAGE_ALREADY_DRAWN',
+        label,
+      )
+      count('qualificationRepechageDraws')
       continue
     }
 
